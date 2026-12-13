@@ -1,0 +1,505 @@
+import {
+  OUTLETS,
+  KPI_DEFINITIONS,
+  MAIN_KPI_KEYS,
+  calcAchievement,
+  calcRecordTotals,
+  aggregateRegionalRecords,
+  getAchievementBadgeStyle,
+  getSimContractBadgeStyle,
+  type OutletDayRecord,
+} from '../types/kpi';
+import { formatDisplayDate, formatTimestampReadable } from './dateUtils';
+
+export interface ReportCardOptions {
+  titleLabel: string; // e.g., "Outlet Name: Unifi Store KAJANG" or "URSELPJ Regional Master (9 Outlets)"
+  dateKey: string;
+  record: OutletDayRecord;
+  subtitleNote?: string;
+}
+
+export function renderOfficialReportCardDataUrl(opts: ReportCardOptions): string {
+  const { titleLabel, dateKey, record, subtitleNote } = opts;
+  const totals = calcRecordTotals(record);
+  const displayDate = formatDisplayDate(dateKey);
+
+  const scale = 2; // 2x high-resolution PNG
+  const width = 760;
+  const rowH = 38;
+  const headerTopH = 44;
+  const colHeaderH = 40;
+  const sectionH = 36;
+  const footerRowH = 38;
+  const bottomPad = subtitleNote ? 30 : 12;
+
+  // Row count breakdown:
+  // Top bar (1) + Col header (1)
+  // CONSUMER banner (1) + UF Consumer (1) + Content sub (1) + UF TV Pack (1) + UF OTT (1)
+  // + UM Consumer (1) + UNI5G (1) + SIM Contract (1) + Mobile Device sub (1) + EzOwn (1) + Device Bundle (1)
+  // SME banner (1) + UF SME (1) + Business Solution (1) + UM SME (1)
+  // SMART DEVICES banner (1) + Smart Home (1) + Smart Devices (1)
+  // Summary: Total Sales (1) + Total Walk In (1) + Sales Conversion % (1)
+  const totalHeight =
+    headerTopH +
+    colHeaderH +
+    sectionH * 3 +
+    rowH * 15 +
+    footerRowH * 3 +
+    bottomPad;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width * scale;
+  canvas.height = totalHeight * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+
+  ctx.scale(scale, scale);
+
+  // Column widths
+  const colKpi = 290;
+  const colTarget = 148;
+  const colActual = 148;
+  const colAch = width - colKpi - colTarget - colActual; // 174
+
+  const x0 = 0;
+  const x1 = colKpi;
+  const x2 = x1 + colTarget;
+  const x3 = x2 + colActual;
+
+  const fontSans = '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
+
+  // White canvas background
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, totalHeight);
+
+  let y = 0;
+
+  // 1. Top Header Bar (Outlet Name & Date)
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, y, width, headerTopH);
+  ctx.fillStyle = '#0F172A';
+  ctx.font = `800 18px ${fontSans}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(titleLabel, 12, y + headerTopH / 2 + 1);
+
+  ctx.textAlign = 'right';
+  ctx.fillText(`Date: ${displayDate}`, width - 12, y + headerTopH / 2 + 1);
+  y += headerTopH;
+
+  // 2. Green Column Header Row (#00B050)
+  ctx.fillStyle = '#00B050';
+  ctx.fillRect(0, y, width, colHeaderH);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 1;
+  [x1, x2, x3].forEach((x) => {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y + colHeaderH);
+    ctx.stroke();
+  });
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `700 17px ${fontSans}`;
+  ctx.textAlign = 'center';
+  ctx.fillText('KPI', x0 + colKpi / 2, y + colHeaderH / 2);
+  ctx.fillText('Target', x1 + colTarget / 2, y + colHeaderH / 2);
+  ctx.fillText('Actual', x2 + colActual / 2, y + colHeaderH / 2);
+  ctx.fillText('Achievement', x3 + colAch / 2, y + colHeaderH / 2);
+  y += colHeaderH;
+
+  const drawSectionBanner = (label: string) => {
+    ctx.fillStyle = '#FFC000';
+    ctx.fillRect(0, y, width, sectionH);
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.moveTo(0, y + sectionH);
+    ctx.lineTo(width, y + sectionH);
+    ctx.stroke();
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `800 17px ${fontSans}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(label, width / 2, y + sectionH / 2 + 1);
+    y += sectionH;
+  };
+
+  const drawSubHeader = (label: string) => {
+    ctx.fillStyle = '#4472C4';
+    ctx.fillRect(0, y, x3, rowH);
+    ctx.fillStyle = '#7F7F7F';
+    ctx.fillRect(x3, y, colAch, rowH);
+
+    // Subtle dividers
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, y + rowH);
+    ctx.lineTo(width, y + rowH);
+    ctx.moveTo(x1, y);
+    ctx.lineTo(x1, y + rowH);
+    ctx.moveTo(x3, y);
+    ctx.lineTo(x3, y + rowH);
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `600 16px ${fontSans}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(label, 12, y + rowH / 2);
+    y += rowH;
+  };
+
+  const drawKpiRow = (label: string, target: number, actual: number, isPrimary: boolean) => {
+    const pct = calcAchievement(actual, target);
+    const badge = getAchievementBadgeStyle(pct);
+
+    ctx.fillStyle = isPrimary ? '#4472C4' : '#D9E1F2';
+    ctx.fillRect(0, y, x3, rowH);
+
+    // Achievement cell with conditional badge fill
+    ctx.fillStyle = badge.bg;
+    ctx.fillRect(x3, y, colAch, rowH);
+
+    // Gridlines
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1;
+    [x1, x2, x3].forEach((x) => {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + rowH);
+      ctx.stroke();
+    });
+    ctx.beginPath();
+    ctx.moveTo(0, y + rowH);
+    ctx.lineTo(width, y + rowH);
+    ctx.stroke();
+
+    // Text
+    ctx.fillStyle = isPrimary ? '#FFFFFF' : '#0F172A';
+    ctx.font = `500 16px ${fontSans}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(label, 12, y + rowH / 2);
+
+    ctx.font = `600 17px ${fontSans}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(String(target), x1 + colTarget / 2, y + rowH / 2);
+    ctx.fillText(String(actual), x2 + colActual / 2, y + rowH / 2);
+
+    ctx.fillStyle = badge.text;
+    ctx.font = `800 17px ${fontSans}`;
+    ctx.fillText(`${pct}%`, x3 + colAch / 2, y + rowH / 2);
+
+    y += rowH;
+  };
+
+  // --- SECTION 1: CONSUMER ---
+  drawSectionBanner('CONSUMER');
+  drawKpiRow('UF Consumer', record.kpis.ufConsumer.target, record.kpis.ufConsumer.actual, true);
+  drawSubHeader('Content');
+  drawKpiRow('UF TV Pack (NI + Inbased)', record.kpis.ufTvPack.target, record.kpis.ufTvPack.actual, false);
+  drawKpiRow('UF OTT (NI + Inbased)', record.kpis.ufOtt.target, record.kpis.ufOtt.actual, false);
+  drawKpiRow('UM Consumer', record.kpis.umConsumer.target, record.kpis.umConsumer.actual, true);
+
+  // Breakdown sub-rows under UM Consumer (2 rows merged on right for combined %)
+  const breakdownStartY = y;
+  const breakdownH = rowH * 2;
+  const simBadge = getSimContractBadgeStyle(totals.simContractPct);
+
+  ctx.fillStyle = '#D9E1F2';
+  ctx.fillRect(0, breakdownStartY, x3, breakdownH);
+  ctx.fillStyle = simBadge.bg;
+  ctx.fillRect(x3, breakdownStartY, colAch, breakdownH);
+
+  // Borders for breakdown rows
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x1, breakdownStartY);
+  ctx.lineTo(x1, breakdownStartY + breakdownH);
+  ctx.moveTo(x3, breakdownStartY);
+  ctx.lineTo(x3, breakdownStartY + breakdownH);
+  ctx.moveTo(0, breakdownStartY + rowH);
+  ctx.lineTo(x3, breakdownStartY + rowH);
+  ctx.stroke();
+
+  // Top & bottom black separator lines around UM Consumer breakdown (like reference image)
+  ctx.strokeStyle = '#111827';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, breakdownStartY);
+  ctx.lineTo(width, breakdownStartY);
+  ctx.moveTo(0, breakdownStartY + breakdownH);
+  ctx.lineTo(width, breakdownStartY + breakdownH);
+  ctx.stroke();
+
+  ctx.fillStyle = '#0F172A';
+  ctx.font = `500 16px ${fontSans}`;
+  ctx.textAlign = 'left';
+  ctx.fillText('UNI5G 39 & 69', 12, breakdownStartY + rowH / 2);
+  ctx.fillText('SIM Contract (30%)', 12, breakdownStartY + rowH + rowH / 2);
+
+  ctx.font = `600 17px ${fontSans}`;
+  ctx.textAlign = 'center';
+  const mergedCenterX = x1 + (colTarget + colActual) / 2;
+  ctx.fillText(String(record.breakdown.uni5g3969), mergedCenterX, breakdownStartY + rowH / 2);
+  ctx.fillText(String(record.breakdown.simContract30), mergedCenterX, breakdownStartY + rowH + rowH / 2);
+
+  ctx.fillStyle = simBadge.text;
+  ctx.font = `800 18px ${fontSans}`;
+  ctx.fillText(`${totals.simContractPct}%`, x3 + colAch / 2, breakdownStartY + breakdownH / 2);
+
+  y += breakdownH;
+
+  drawSubHeader('Mobile Device');
+  drawKpiRow('EzOwn', record.kpis.ezOwn.target, record.kpis.ezOwn.actual, false);
+  drawKpiRow('Device Bundle', record.kpis.deviceBundle.target, record.kpis.deviceBundle.actual, false);
+
+  // --- SECTION 2: SME ---
+  drawSectionBanner('SME');
+  drawKpiRow('UF SME', record.kpis.ufSme.target, record.kpis.ufSme.actual, true);
+  drawKpiRow('Business Solution', record.kpis.businessSolution.target, record.kpis.businessSolution.actual, true);
+  drawKpiRow('UM SME (SS+LS)', record.kpis.umSme.target, record.kpis.umSme.actual, true);
+
+  // --- SECTION 3: SMART DEVICES / SMART HOME ---
+  drawSectionBanner('SMART DEVICES / SMART HOME');
+  drawKpiRow('Smart Home', record.kpis.smartHome.target, record.kpis.smartHome.actual, true);
+  drawKpiRow('Smart Devices', record.kpis.smartDevices.target, record.kpis.smartDevices.actual, true);
+
+  // --- SECTION 4: SUMMARY & CONVERSION ---
+  ctx.strokeStyle = '#111827';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, y);
+  ctx.lineTo(width, y);
+  ctx.stroke();
+
+  const totalBadge = getAchievementBadgeStyle(totals.totalAchievement);
+
+  // Row: Total Sales
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, y, x3, footerRowH);
+  ctx.fillStyle = totalBadge.bg;
+  ctx.fillRect(x3, y, colAch, footerRowH);
+
+  ctx.fillStyle = '#0F172A';
+  ctx.font = `800 18px ${fontSans}`;
+  ctx.textAlign = 'left';
+  ctx.fillText('Total Sales:', 12, y + footerRowH / 2);
+  ctx.textAlign = 'center';
+  ctx.fillText(String(totals.totalTarget), x1 + colTarget / 2, y + footerRowH / 2);
+  ctx.fillText(String(totals.totalActual), x2 + colActual / 2, y + footerRowH / 2);
+  ctx.fillStyle = totalBadge.text;
+  ctx.fillText(`${totals.totalAchievement}%`, x3 + colAch / 2, y + footerRowH / 2);
+  y += footerRowH;
+
+  // Row: Total Walk In
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, y, width, footerRowH);
+  ctx.fillStyle = '#0F172A';
+  ctx.font = `800 18px ${fontSans}`;
+  ctx.textAlign = 'left';
+  ctx.fillText('Total Walk In:', 12, y + footerRowH / 2);
+  ctx.textAlign = 'center';
+  ctx.fillText(String(record.totalWalkIn), x1 + colTarget / 2, y + footerRowH / 2);
+  y += footerRowH;
+
+  // Row: Sales Conversion %
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, y, width, footerRowH);
+  ctx.fillStyle = '#0F172A';
+  ctx.font = `800 18px ${fontSans}`;
+  ctx.textAlign = 'left';
+  ctx.fillText('Sales Conversion %:', 12, y + footerRowH / 2);
+  ctx.textAlign = 'center';
+  ctx.fillText(`${totals.salesConversion}%`, x1 + colTarget / 2, y + footerRowH / 2);
+  y += footerRowH;
+
+  if (subtitleNote) {
+    ctx.fillStyle = '#64748B';
+    ctx.font = `600 12px ${fontSans}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(subtitleNote, width - 12, y + 14);
+  }
+
+  // Crisp outer frame
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, totalHeight - 2);
+
+  return canvas.toDataURL('image/png');
+}
+
+export function downloadOfficialReportCardPng(opts: ReportCardOptions, fileSlug: string): void {
+  const dataUrl = renderOfficialReportCardDataUrl(opts);
+  if (!dataUrl) return;
+  const link = document.createElement('a');
+  link.href = dataUrl;
+  link.download = `URSELPJ_${fileSlug}_${opts.dateKey}.png`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+export function generateOutletWhatsAppReport(outletName: string, record: OutletDayRecord): string {
+  const totals = calcRecordTotals(record);
+  const displayDate = formatDisplayDate(record.dateKey);
+  const totalStyle = getAchievementBadgeStyle(totals.totalAchievement);
+  const statusTag =
+    record.eodStatus === 'declared'
+      ? `✅ EOD DECLARED (${formatTimestampReadable(record.eodDeclaredAt)})`
+      : '⏳ IN PROGRESS';
+
+  const rowLine = (label: string, actual: number, target: number) => {
+    const pct = calcAchievement(actual, target);
+    const emoji = getAchievementBadgeStyle(pct).emoji;
+    return `${emoji} ${label}: ${actual}/${target} (${pct}%)`;
+  };
+
+  return [
+    `📊 *URSELPJ DAILY SALES & KPI REPORT*`,
+    `🏢 *Outlet:* ${outletName}`,
+    `📅 *Date:* ${displayDate}`,
+    `📌 *Status:* ${statusTag}`,
+    ``,
+    `━━━ *CONSUMER* ━━━`,
+    rowLine('UF Consumer', record.kpis.ufConsumer.actual, record.kpis.ufConsumer.target),
+    `  _Content:_`,
+    `  ${rowLine('UF TV Pack (NI+Inbased)', record.kpis.ufTvPack.actual, record.kpis.ufTvPack.target)}`,
+    `  ${rowLine('UF OTT (NI+Inbased)', record.kpis.ufOtt.actual, record.kpis.ufOtt.target)}`,
+    rowLine('UM Consumer', record.kpis.umConsumer.actual, record.kpis.umConsumer.target),
+    `  ↳ UNI5G 39 & 69: ${record.breakdown.uni5g3969} | SIM Contract (30%): ${record.breakdown.simContract30} (${totals.simContractPct}%)`,
+    `  _Mobile Device:_`,
+    `  ${rowLine('EzOwn', record.kpis.ezOwn.actual, record.kpis.ezOwn.target)}`,
+    `  ${rowLine('Device Bundle', record.kpis.deviceBundle.actual, record.kpis.deviceBundle.target)}`,
+    ``,
+    `━━━ *SME* ━━━`,
+    rowLine('UF SME', record.kpis.ufSme.actual, record.kpis.ufSme.target),
+    rowLine('Business Solution', record.kpis.businessSolution.actual, record.kpis.businessSolution.target),
+    rowLine('UM SME (SS+LS)', record.kpis.umSme.actual, record.kpis.umSme.target),
+    ``,
+    `━━━ *SMART DEVICES / SMART HOME* ━━━`,
+    rowLine('Smart Home', record.kpis.smartHome.actual, record.kpis.smartHome.target),
+    rowLine('Smart Devices', record.kpis.smartDevices.actual, record.kpis.smartDevices.target),
+    ``,
+    `━━━━━━━━━━━━━━━━━━`,
+    `${totalStyle.emoji} *TOTAL SALES:* ${totals.totalActual} / ${totals.totalTarget} (*${totals.totalAchievement}%*)`,
+    `🚶 *TOTAL WALK IN:* ${record.totalWalkIn}`,
+    `🎯 *SALES CONVERSION:* ${totals.salesConversion}%`,
+  ].join('\n');
+}
+
+export function generateRegionalWhatsAppReport(
+  dateKey: string,
+  recordsByOutlet: Record<string, OutletDayRecord>
+): string {
+  const agg = aggregateRegionalRecords(dateKey, recordsByOutlet);
+  const aggTotals = calcRecordTotals(agg);
+  const displayDate = formatDisplayDate(dateKey);
+
+  let declaredCount = 0;
+  const outletLines = OUTLETS.map((outlet) => {
+    const rec = recordsByOutlet[outlet.id];
+    const t = rec ? calcRecordTotals(rec) : null;
+    const isDeclared = rec?.eodStatus === 'declared';
+    if (isDeclared) declaredCount++;
+    const statusIcon = isDeclared ? '🟢' : t?.hasData ? '🟡' : '⚪';
+    const salesStr = t ? `${t.totalActual}/${t.totalTarget} (${t.totalAchievement}%)` : '0/0 (0%)';
+    const convStr = t ? `Conv: ${t.salesConversion}%` : 'Conv: 0%';
+    return `${statusIcon} ${outlet.shortName}: ${salesStr} | ${convStr}`;
+  });
+
+  const totalEmoji = getAchievementBadgeStyle(aggTotals.totalAchievement).emoji;
+
+  return [
+    `🏆 *URSELPJ REGIONAL MASTER KPI REPORT (9 OUTLETS)*`,
+    `📅 *Date:* ${displayDate}`,
+    `📋 *EOD Declared:* ${declaredCount} / ${OUTLETS.length} Outlets`,
+    ``,
+    `━━━ *REGIONAL SUMMARY* ━━━`,
+    `${totalEmoji} *Total Sales:* ${aggTotals.totalActual} / ${aggTotals.totalTarget} (*${aggTotals.totalAchievement}%*)`,
+    `🚶 *Total Walk In:* ${agg.totalWalkIn}`,
+    `🎯 *Sales Conversion:* ${aggTotals.salesConversion}%`,
+    `📱 *UNI5G 39&69 / SIM Contract:* ${agg.breakdown.uni5g3969} / ${agg.breakdown.simContract30} (${aggTotals.simContractPct}%)`,
+    ``,
+    `━━━ *OUTLET BREAKDOWN* ━━━`,
+    ...outletLines,
+  ].join('\n');
+}
+
+export function exportAllOutletsCsv(
+  dateKey: string,
+  recordsByOutlet: Record<string, OutletDayRecord>
+): void {
+  const displayDate = formatDisplayDate(dateKey);
+  const headers = [
+    'Date',
+    'Outlet Name',
+    'EOD Status',
+    ...KPI_DEFINITIONS.flatMap((d) => [`${d.label} Target`, `${d.label} Actual`, `${d.label} Ach %`]),
+    'UNI5G 39 & 69 (Breakdown)',
+    'SIM Contract 30% (Breakdown)',
+    'SIM Contract %',
+    'Total Sales Target',
+    'Total Sales Actual',
+    'Total Sales Ach %',
+    'Total Walk In',
+    'Sales Conversion %',
+  ];
+
+  const escapeCsv = (val: string | number) => {
+    const str = String(val);
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const buildRow = (outletLabel: string, statusLabel: string, rec: OutletDayRecord) => {
+    const t = calcRecordTotals(rec);
+    return [
+      displayDate,
+      outletLabel,
+      statusLabel,
+      ...MAIN_KPI_KEYS.flatMap((key) => {
+        const k = rec.kpis[key];
+        return [k.target, k.actual, `${calcAchievement(k.actual, k.target)}%`];
+      }),
+      rec.breakdown.uni5g3969,
+      rec.breakdown.simContract30,
+      `${t.simContractPct}%`,
+      t.totalTarget,
+      t.totalActual,
+      `${t.totalAchievement}%`,
+      rec.totalWalkIn,
+      `${t.salesConversion}%`,
+    ].map(escapeCsv);
+  };
+
+  const rows: string[] = [headers.map(escapeCsv).join(',')];
+
+  for (const outlet of OUTLETS) {
+    const rec = recordsByOutlet[outlet.id];
+    if (!rec) continue;
+    const t = calcRecordTotals(rec);
+    const status =
+      rec.eodStatus === 'declared' ? 'DECLARED' : t.hasData ? 'IN PROGRESS' : 'NO DATA';
+    rows.push(buildRow(outlet.name, status, rec).join(','));
+  }
+
+  const regionalAgg = aggregateRegionalRecords(dateKey, recordsByOutlet);
+  rows.push(buildRow('URSELPJ REGIONAL TOTAL (ALL 9 OUTLETS)', 'CONSOLIDATED', regionalAgg).join(','));
+
+  const bom = '\uFEFF';
+  const blob = new Blob([bom + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `URSELPJ_Daily_KPI_9Outlets_${dateKey}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}

@@ -1,0 +1,491 @@
+import React from 'react';
+import {
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  CheckCircle2,
+  Clock,
+  CircleDashed,
+  ArrowUpRight,
+  TrendingUp,
+  Users,
+  Percent,
+  Store,
+} from 'lucide-react';
+import {
+  OUTLETS,
+  aggregateRegionalRecords,
+  calcAchievement,
+  calcRecordTotals,
+  getAchievementBadgeStyle,
+  getSimContractBadgeStyle,
+  type AuthSession,
+  type OutletDayRecord,
+  type MainKpiKey,
+} from '../types/kpi';
+import { formatDisplayDate, shiftDateKey } from '../lib/dateUtils';
+import { generateRegionalWhatsAppReport } from '../lib/exporters';
+import { ExportToolbar } from './ExportToolbar';
+
+interface RegionalDashboardTabProps {
+  session: AuthSession;
+  dateKey: string;
+  onChangeDate: (dateKey: string) => void;
+  recordsByOutlet: Record<string, OutletDayRecord>;
+  onJumpToOutlet: (outletId: string) => void;
+}
+
+export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
+  session,
+  dateKey,
+  onChangeDate,
+  recordsByOutlet,
+  onJumpToOutlet,
+}) => {
+  const agg = aggregateRegionalRecords(dateKey, recordsByOutlet);
+  const aggTotals = calcRecordTotals(agg);
+  const totalAchBadge = getAchievementBadgeStyle(aggTotals.totalAchievement);
+  const simBadge = getSimContractBadgeStyle(aggTotals.simContractPct);
+
+  let declaredCount = 0;
+  let inProgressCount = 0;
+  let noDataCount = 0;
+
+  const outletSummaries = OUTLETS.map((outlet) => {
+    const rec = recordsByOutlet[outlet.id];
+    const totals = rec ? calcRecordTotals(rec) : null;
+    const status: 'declared' | 'in_progress' | 'no_data' =
+      rec?.eodStatus === 'declared'
+        ? 'declared'
+        : totals?.hasData
+          ? 'in_progress'
+          : 'no_data';
+
+    if (status === 'declared') declaredCount++;
+    else if (status === 'in_progress') inProgressCount++;
+    else noDataCount++;
+
+    return { outlet, rec, totals, status };
+  });
+
+  const renderConsolidatedRow = (key: MainKpiKey, label: string, isPrimary: boolean) => {
+    const val = agg.kpis[key];
+    const pct = calcAchievement(val.actual, val.target);
+    const badge = getAchievementBadgeStyle(pct);
+
+    return (
+      <tr key={key} className="border-b border-white/80">
+        <td
+          className={`px-3.5 py-2.5 text-sm ${
+            isPrimary
+              ? 'bg-[#4472C4] text-white font-semibold'
+              : 'bg-[#D9E1F2] text-slate-900 font-medium pl-6'
+          }`}
+        >
+          {label}
+        </td>
+        <td
+          className={`px-3 py-2.5 text-center font-mono text-sm font-bold tabular-nums border-l border-white/60 ${
+            isPrimary ? 'bg-[#4472C4] text-white' : 'bg-[#D9E1F2] text-slate-900'
+          }`}
+        >
+          {val.target}
+        </td>
+        <td
+          className={`px-3 py-2.5 text-center font-mono text-sm font-bold tabular-nums border-l border-white/60 ${
+            isPrimary ? 'bg-[#4472C4] text-white' : 'bg-[#D9E1F2] text-slate-900'
+          }`}
+        >
+          {val.actual}
+        </td>
+        <td
+          className="px-3 py-2.5 text-center font-mono text-sm font-extrabold tabular-nums border-l border-white/60"
+          style={{ backgroundColor: badge.bg, color: badge.text }}
+        >
+          {pct}%
+        </td>
+      </tr>
+    );
+  };
+
+  return (
+    <div className="space-y-5 pb-10">
+      {/* Header Strip with Date Picker */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base sm:text-lg font-extrabold text-[#0B1F3A] tracking-tight">
+            URSELPJ Regional Master Dashboard
+          </h2>
+          <p className="text-xs text-slate-500">
+            Real-time consolidated KPI performance across all 9 Selangor &amp; Petaling Jaya outlets
+          </p>
+        </div>
+
+        <div className="flex items-center bg-slate-50 border border-slate-300 rounded-xl overflow-hidden self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => onChangeDate(shiftDateKey(dateKey, -1))}
+            aria-label="Previous day"
+            className="px-2.5 py-2 hover:bg-slate-200/70 text-slate-600 cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <label className="relative flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer">
+            <Calendar className="w-4 h-4 text-[#FF6B00] shrink-0" />
+            <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+              {formatDisplayDate(dateKey)}
+            </span>
+            <input
+              type="date"
+              value={dateKey}
+              onChange={(e) => e.target.value && onChangeDate(e.target.value)}
+              className="absolute inset-0 opacity-0 cursor-pointer"
+              aria-label="Select date"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => onChangeDate(shiftDateKey(dateKey, 1))}
+            aria-label="Next day"
+            className="px-2.5 py-2 hover:bg-slate-200/70 text-slate-600 cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Top Regional KPI Summary Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 mb-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider">Regional Sales</span>
+            <TrendingUp className="w-4 h-4 text-[#0052CC]" />
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="font-mono text-2xl font-extrabold text-[#0B1F3A] tabular-nums">
+              {aggTotals.totalActual}
+            </span>
+            <span className="font-mono text-xs font-bold text-slate-400 tabular-nums">
+              / {aggTotals.totalTarget}
+            </span>
+          </div>
+          <div className="mt-2">
+            <span
+              className="inline-flex items-center px-2.5 py-0.5 rounded-lg font-mono text-xs font-extrabold border tabular-nums"
+              style={{
+                backgroundColor: totalAchBadge.bg,
+                color: totalAchBadge.text,
+                borderColor: totalAchBadge.border,
+              }}
+            >
+              {aggTotals.totalAchievement}% Ach
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 mb-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider">Total Walk-In</span>
+            <Users className="w-4 h-4 text-[#FF6B00]" />
+          </div>
+          <p className="font-mono text-2xl font-extrabold text-[#0B1F3A] tabular-nums">
+            {agg.totalWalkIn}
+          </p>
+          <p className="text-[11px] font-medium text-slate-400 mt-2">Across 9 outlets</p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 mb-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider">Sales Conversion</span>
+            <Percent className="w-4 h-4 text-emerald-600" />
+          </div>
+          <p className="font-mono text-2xl font-extrabold text-[#0052CC] tabular-nums">
+            {aggTotals.salesConversion}%
+          </p>
+          <p className="text-[11px] font-medium text-slate-400 mt-2">
+            {aggTotals.totalActual} sales ÷ {agg.totalWalkIn} walk-ins
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 mb-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider">EOD Submissions</span>
+            <Store className="w-4 h-4 text-[#0B1F3A]" />
+          </div>
+          <p className="font-mono text-2xl font-extrabold text-[#0B1F3A] tabular-nums">
+            {declaredCount}
+            <span className="text-sm font-bold text-slate-400"> / {OUTLETS.length}</span>
+          </p>
+          <p className="text-[11px] font-medium text-slate-500 mt-2">
+            <span className="text-amber-700 font-bold">{inProgressCount} live</span> •{' '}
+            <span className="text-slate-400 font-bold">{noDataCount} no data</span>
+          </p>
+        </div>
+      </div>
+
+      {/* Outlet Submission Tracker (9 Live Status Cards) */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0B1F3A]">
+              Outlet Submission Tracker (9 Outlets)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              {session.role === 'regional_admin'
+                ? 'Click any outlet card to inspect or amend its live tracker'
+                : 'Live submission status across all URSELPJ stores'}
+            </p>
+          </div>
+          <div className="flex items-center gap-3 text-[11px] font-bold">
+            <span className="inline-flex items-center gap-1 text-emerald-700">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" /> Declared ({declaredCount})
+            </span>
+            <span className="inline-flex items-center gap-1 text-amber-700">
+              <span className="w-2 h-2 rounded-full bg-amber-500" /> In Progress ({inProgressCount})
+            </span>
+            <span className="inline-flex items-center gap-1 text-slate-500">
+              <span className="w-2 h-2 rounded-full bg-slate-300" /> No Data ({noDataCount})
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {outletSummaries.map(({ outlet, rec, totals, status }) => {
+            const achBadge = getAchievementBadgeStyle(totals?.totalAchievement ?? 0);
+            const canClick = session.role === 'regional_admin' || session.outletId === outlet.id;
+
+            const statusConfig =
+              status === 'declared'
+                ? {
+                    pillBg: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+                    cardBorder: 'border-emerald-200/80 hover:border-emerald-400',
+                    label: 'Declared',
+                    Icon: CheckCircle2,
+                  }
+                : status === 'in_progress'
+                  ? {
+                      pillBg: 'bg-amber-100 text-amber-900 border-amber-200',
+                      cardBorder: 'border-amber-200/80 hover:border-amber-400',
+                      label: 'In Progress',
+                      Icon: Clock,
+                    }
+                  : {
+                      pillBg: 'bg-slate-100 text-slate-500 border-slate-200',
+                      cardBorder: 'border-slate-200 hover:border-slate-300',
+                      label: 'No Data',
+                      Icon: CircleDashed,
+                    };
+
+            const StatusIcon = statusConfig.Icon;
+
+            return (
+              <button
+                key={outlet.id}
+                type="button"
+                disabled={!canClick}
+                onClick={() => canClick && onJumpToOutlet(outlet.id)}
+                className={`text-left rounded-xl border p-3.5 transition-all bg-slate-50/40 hover:bg-white hover:shadow-xs ${statusConfig.cardBorder} ${
+                  canClick ? 'cursor-pointer group' : 'cursor-default opacity-90'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2 mb-2.5">
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-[#0B1F3A] truncate flex items-center gap-1">
+                      {outlet.shortName}
+                      {canClick && (
+                        <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#0052CC] transition-colors shrink-0" />
+                      )}
+                    </p>
+                    <p className="text-[11px] text-slate-400 truncate">{outlet.name}</p>
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border shrink-0 ${statusConfig.pillBg}`}
+                  >
+                    <StatusIcon className="w-3 h-3" />
+                    {statusConfig.label}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200/70">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">Sales</span>
+                    <span className="font-mono text-xs font-extrabold text-slate-900 tabular-nums">
+                      {totals?.totalActual ?? 0}
+                      <span className="text-slate-400 font-semibold">/{totals?.totalTarget ?? 0}</span>
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">Ach %</span>
+                    <span
+                      className="inline-block font-mono text-[11px] font-extrabold px-1.5 py-0.2 rounded tabular-nums"
+                      style={{ backgroundColor: achBadge.bg, color: achBadge.text }}
+                    >
+                      {totals?.totalAchievement ?? 0}%
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">Conv %</span>
+                    <span className="font-mono text-xs font-extrabold text-[#0052CC] tabular-nums">
+                      {totals?.salesConversion ?? 0}%
+                    </span>
+                    <span className="block text-[10px] font-mono text-slate-400 tabular-nums">
+                      {rec?.totalWalkIn ?? 0} WI
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* EOD Export Toolbar (Regional Master View) */}
+      <ExportToolbar
+        reportCardOptions={{
+          titleLabel: 'URSELPJ REGIONAL MASTER (9 OUTLETS)',
+          dateKey,
+          record: agg,
+          subtitleNote: `EOD DECLARED: ${declaredCount}/${OUTLETS.length} OUTLETS`,
+        }}
+        fileSlug="regional-master-9outlets"
+        whatsAppText={generateRegionalWhatsAppReport(dateKey, recordsByOutlet)}
+        dateKey={dateKey}
+        allRecordsByOutlet={recordsByOutlet}
+      />
+
+      {/* High-Contrast Official Spreadsheet Consolidated KPI Table */}
+      <div className="bg-white rounded-2xl border-2 border-[#0B1F3A] shadow-sm overflow-hidden">
+        <div className="px-4 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm sm:text-base font-extrabold text-[#0B1F3A]">
+            URSELPJ Consolidated KPI Summary (9 Outlets)
+          </span>
+          <span className="font-mono text-sm font-extrabold text-[#0B1F3A]">
+            Date: {formatDisplayDate(dateKey)}
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[560px] border-collapse">
+            <thead>
+              <tr className="bg-[#00B050] text-white text-xs sm:text-sm font-extrabold">
+                <th className="py-2.5 px-3.5 text-left w-[40%]">KPI</th>
+                <th className="py-2.5 px-3 text-center w-[20%] border-l border-white/70">Target</th>
+                <th className="py-2.5 px-3 text-center w-[20%] border-l border-white/70">Actual</th>
+                <th className="py-2.5 px-3 text-center w-[20%] border-l border-white/70">Achievement</th>
+              </tr>
+            </thead>
+            <tbody>
+              {/* CONSUMER */}
+              <tr className="bg-[#FFC000] text-[#0B1F3A] border-y border-slate-900">
+                <td colSpan={4} className="py-2 text-center text-xs sm:text-sm font-extrabold tracking-wide">
+                  CONSUMER
+                </td>
+              </tr>
+              {renderConsolidatedRow('ufConsumer', 'UF Consumer', true)}
+
+              <tr className="border-b border-white/80">
+                <td colSpan={3} className="bg-[#4472C4] text-white px-3.5 py-2 text-sm font-semibold">
+                  Content
+                </td>
+                <td className="bg-[#7F7F7F] border-l border-white/60" />
+              </tr>
+              {renderConsolidatedRow('ufTvPack', 'UF TV Pack (NI + Inbased)', false)}
+              {renderConsolidatedRow('ufOtt', 'UF OTT (NI + Inbased)', false)}
+              {renderConsolidatedRow('umConsumer', 'UM Consumer', true)}
+
+              {/* Breakdown Rows under UM Consumer */}
+              <tr className="border-t-2 border-slate-900 border-b border-white">
+                <td className="bg-[#D9E1F2] text-slate-900 px-3.5 py-2 text-sm font-medium">
+                  UNI5G 39 &amp; 69
+                </td>
+                <td
+                  colSpan={2}
+                  className="bg-[#D9E1F2] text-slate-900 text-center font-mono text-sm font-bold border-l border-white tabular-nums"
+                >
+                  {agg.breakdown.uni5g3969}
+                </td>
+                <td
+                  rowSpan={2}
+                  className="text-center font-mono text-base font-extrabold border-l border-white border-b-2 border-b-slate-900 tabular-nums"
+                  style={{ backgroundColor: simBadge.bg, color: simBadge.text }}
+                >
+                  {aggTotals.simContractPct}%
+                </td>
+              </tr>
+              <tr className="border-b-2 border-slate-900">
+                <td className="bg-[#D9E1F2] text-slate-900 px-3.5 py-2 text-sm font-medium">
+                  SIM Contract (30%)
+                </td>
+                <td
+                  colSpan={2}
+                  className="bg-[#D9E1F2] text-slate-900 text-center font-mono text-sm font-bold border-l border-white tabular-nums"
+                >
+                  {agg.breakdown.simContract30}
+                </td>
+              </tr>
+
+              <tr className="border-b border-white/80">
+                <td colSpan={3} className="bg-[#4472C4] text-white px-3.5 py-2 text-sm font-semibold">
+                  Mobile Device
+                </td>
+                <td className="bg-[#7F7F7F] border-l border-white/60" />
+              </tr>
+              {renderConsolidatedRow('ezOwn', 'EzOwn', false)}
+              {renderConsolidatedRow('deviceBundle', 'Device Bundle', false)}
+
+              {/* SME */}
+              <tr className="bg-[#FFC000] text-[#0B1F3A] border-y border-slate-900">
+                <td colSpan={4} className="py-2 text-center text-xs sm:text-sm font-extrabold tracking-wide">
+                  SME
+                </td>
+              </tr>
+              {renderConsolidatedRow('ufSme', 'UF SME', true)}
+              {renderConsolidatedRow('businessSolution', 'Business Solution', true)}
+              {renderConsolidatedRow('umSme', 'UM SME (SS+LS)', true)}
+
+              {/* SMART DEVICES / SMART HOME */}
+              <tr className="bg-[#FFC000] text-[#0B1F3A] border-y border-slate-900">
+                <td colSpan={4} className="py-2 text-center text-xs sm:text-sm font-extrabold tracking-wide">
+                  SMART DEVICES / SMART HOME
+                </td>
+              </tr>
+              {renderConsolidatedRow('smartHome', 'Smart Home', true)}
+              {renderConsolidatedRow('smartDevices', 'Smart Devices', true)}
+
+              {/* SUMMARY FOOTER */}
+              <tr className="border-t-2 border-slate-900 bg-white font-extrabold text-slate-900">
+                <td className="px-3.5 py-3 text-sm sm:text-base">Total Sales:</td>
+                <td className="px-3 py-3 text-center font-mono text-base tabular-nums">
+                  {aggTotals.totalTarget}
+                </td>
+                <td className="px-3 py-3 text-center font-mono text-base tabular-nums">
+                  {aggTotals.totalActual}
+                </td>
+                <td
+                  className="px-3 py-3 text-center font-mono text-base font-extrabold tabular-nums"
+                  style={{ backgroundColor: totalAchBadge.bg, color: totalAchBadge.text }}
+                >
+                  {aggTotals.totalAchievement}%
+                </td>
+              </tr>
+              <tr className="bg-white font-extrabold text-slate-900 border-t border-slate-100">
+                <td className="px-3.5 py-2.5 text-sm sm:text-base">Total Walk In:</td>
+                <td className="px-3 py-2.5 text-center font-mono text-base tabular-nums">
+                  {agg.totalWalkIn}
+                </td>
+                <td colSpan={2} />
+              </tr>
+              <tr className="bg-white font-extrabold text-slate-900 border-t border-slate-100">
+                <td className="px-3.5 py-2.5 text-sm sm:text-base">Sales Conversion %:</td>
+                <td className="px-3 py-2.5 text-center font-mono text-base text-[#0052CC] tabular-nums">
+                  {aggTotals.salesConversion}%
+                </td>
+                <td colSpan={2} />
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};

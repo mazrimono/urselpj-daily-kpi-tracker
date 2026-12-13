@@ -1,0 +1,556 @@
+import { initializeApp, getApps, deleteApp, type FirebaseApp } from 'firebase/app';
+import {
+  getFirestore,
+  collection,
+  doc,
+  query,
+  where,
+  onSnapshot,
+  setDoc,
+  getDoc,
+  type Firestore,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import {
+  OUTLETS,
+  createEmptyRecord,
+  type OutletDayRecord,
+  type MainKpiKey,
+  MAIN_KPI_KEYS,
+} from '../types/kpi';
+import { getTodayDateKey, getYesterdayDateKey } from './dateUtils';
+
+export interface FirebaseConfigData {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId: string;
+}
+
+const COLLECTION_NAME = 'urselpj_daily_records';
+const LOCAL_STORAGE_KEY = 'urselpj_kpi_records_v1';
+const FIREBASE_CFG_KEY = 'urselpj_firebase_config_v1';
+const SEED_FLAG_KEY = 'urselpj_demo_seeded_v1';
+const CHANNEL_NAME = 'urselpj_kpi_live_sync';
+
+let activeApp: FirebaseApp | null = null;
+let activeDb: Firestore | null = null;
+let broadcastChannel: BroadcastChannel | null = null;
+const localListeners = new Set<() => void>();
+
+function getChannel(): BroadcastChannel | null {
+  if (typeof window === 'undefined' || !('BroadcastChannel' in window)) return null;
+  if (!broadcastChannel) {
+    broadcastChannel = new BroadcastChannel(CHANNEL_NAME);
+    broadcastChannel.onmessage = () => {
+      localListeners.forEach((fn) => fn());
+    };
+  }
+  return broadcastChannel;
+}
+
+export function getEnvFirebaseConfig(): FirebaseConfigData | null {
+  const apiKey = import.meta.env.VITE_FIREBASE_API_KEY;
+  const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID;
+  const appId = import.meta.env.VITE_FIREBASE_APP_ID;
+  const authDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || (projectId ? `${projectId}.firebaseapp.com` : '');
+
+  if (apiKey && projectId && appId) {
+    return {
+      apiKey,
+      authDomain,
+      projectId,
+      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
+      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+      appId,
+    };
+  }
+  return null;
+}
+
+export function getSavedFirebaseConfig(): FirebaseConfigData | null {
+  try {
+    const raw = localStorage.getItem(FIREBASE_CFG_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as FirebaseConfigData;
+    if (parsed.apiKey && parsed.projectId && parsed.appId) return parsed;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function getActiveFirebaseConfig(): FirebaseConfigData | null {
+  return getSavedFirebaseConfig() || getEnvFirebaseConfig();
+}
+
+export function isFirebaseConnected(): boolean {
+  return getFirestoreInstance() !== null;
+}
+
+export function getFirestoreInstance(): Firestore | null {
+  if (activeDb) return activeDb;
+  const cfg = getActiveFirebaseConfig();
+  if (!cfg) return null;
+
+  try {
+    const existing = getApps().find((a) => a.name === 'urselpj-app');
+    activeApp = existing || initializeApp(cfg, 'urselpj-app');
+    activeDb = getFirestore(activeApp);
+    return activeDb;
+  } catch (err) {
+    console.error('Failed to initialize Firebase Firestore:', err);
+    return null;
+  }
+}
+
+export async function saveFirebaseConfig(cfg: FirebaseConfigData): Promise<{ ok: boolean; error?: string }> {
+  try {
+    if (activeApp) {
+      await deleteApp(activeApp);
+      activeApp = null;
+      activeDb = null;
+    }
+    const app = initializeApp(cfg, 'urselpj-app');
+    const db = getFirestore(app);
+    activeApp = app;
+    activeDb = db;
+    localStorage.setItem(FIREBASE_CFG_KEY, JSON.stringify(cfg));
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Invalid Firebase configuration' };
+  }
+}
+
+export async function clearFirebaseConfig(): Promise<void> {
+  localStorage.removeItem(FIREBASE_CFG_KEY);
+  if (activeApp) {
+    try {
+      await deleteApp(activeApp);
+    } catch {
+      // ignore
+    }
+    activeApp = null;
+    activeDb = null;
+  }
+}
+
+// ---------- Local Storage + BroadcastChannel Fallback ----------
+
+function docId(dateKey: string, outletId: string): string {
+  return `${dateKey}_${outletId}`;
+}
+
+function readLocalStore(): Record<string, OutletDayRecord> {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, OutletDayRecord>;
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalStore(data: Record<string, OutletDayRecord>): void {
+  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data));
+  localListeners.forEach((fn) => fn());
+  getChannel()?.postMessage({ type: 'sync', ts: Date.now() });
+}
+
+function normalizeRecord(raw: Partial<OutletDayRecord> | undefined, outletId: string, dateKey: string): OutletDayRecord {
+  const base = createEmptyRecord(outletId, dateKey);
+  if (!raw) return base;
+
+  const kpis = { ...base.kpis };
+  for (const key of MAIN_KPI_KEYS) {
+    if (raw.kpis?.[key]) {
+      kpis[key] = {
+        target: Math.max(0, Number(raw.kpis[key].target || 0)),
+        actual: Math.max(0, Number(raw.kpis[key].actual || 0)),
+      };
+    }
+  }
+
+  return {
+    outletId,
+    dateKey,
+    kpis,
+    breakdown: {
+      uni5g3969: Math.max(0, Number(raw.breakdown?.uni5g3969 || 0)),
+      simContract30: Math.max(0, Number(raw.breakdown?.simContract30 || 0)),
+    },
+    totalWalkIn: Math.max(0, Number(raw.totalWalkIn || 0)),
+    eodStatus: raw.eodStatus === 'declared' ? 'declared' : 'in_progress',
+    eodDeclaredAt: raw.eodDeclaredAt ?? null,
+    eodDeclaredBy: raw.eodDeclaredBy ?? null,
+    updatedAt: raw.updatedAt ?? null,
+    auditTrail: Array.isArray(raw.auditTrail) ? raw.auditTrail : [],
+  };
+}
+
+function buildRecord(
+  outletId: string,
+  dateKey: string,
+  kpis: Record<MainKpiKey, [number, number]>,
+  breakdown: [number, number],
+  totalWalkIn: number,
+  eodStatus: 'in_progress' | 'declared',
+  declaredBy?: string
+): OutletDayRecord {
+  const rec = createEmptyRecord(outletId, dateKey);
+  for (const key of MAIN_KPI_KEYS) {
+    rec.kpis[key] = { target: kpis[key][0], actual: kpis[key][1] };
+  }
+  rec.breakdown = { uni5g3969: breakdown[0], simContract30: breakdown[1] };
+  rec.totalWalkIn = totalWalkIn;
+  rec.eodStatus = eodStatus;
+  rec.updatedAt = new Date().toISOString();
+  if (eodStatus === 'declared') {
+    rec.eodDeclaredAt = new Date().toISOString();
+    rec.eodDeclaredBy = declaredBy || 'Outlet Manager';
+  }
+  return rec;
+}
+
+export function ensureDemoSeedData(): void {
+  if (typeof window === 'undefined') return;
+  if (localStorage.getItem(SEED_FLAG_KEY)) return;
+
+  const today = getTodayDateKey();
+  const yesterday = getYesterdayDateKey(today);
+  const store = readLocalStore();
+
+  // Yesterday's Kajang data matches the exact official Unifi Store KAJANG report card
+  store[docId(yesterday, 'kajang')] = buildRecord(
+    'kajang',
+    yesterday,
+    {
+      ufConsumer: [5, 5],
+      ufTvPack: [4, 6],
+      ufOtt: [5, 3],
+      umConsumer: [7, 6],
+      ezOwn: [7, 1],
+      deviceBundle: [3, 7],
+      ufSme: [3, 1],
+      businessSolution: [44, 6],
+      umSme: [1, 1],
+      smartHome: [1, 2],
+      smartDevices: [1, 5],
+    },
+    [6, 2],
+    99,
+    'declared',
+    'Manager Kajang'
+  );
+
+  // Yesterday's targets for all other outlets so "Copy Yesterday's Target" works immediately on any outlet
+  const defaultTargets: Record<MainKpiKey, [number, number]> = {
+    ufConsumer: [6, 6],
+    ufTvPack: [4, 4],
+    ufOtt: [4, 3],
+    umConsumer: [8, 7],
+    ezOwn: [5, 4],
+    deviceBundle: [4, 5],
+    ufSme: [3, 2],
+    businessSolution: [12, 8],
+    umSme: [2, 2],
+    smartHome: [2, 2],
+    smartDevices: [2, 3],
+  };
+
+  for (const outlet of OUTLETS) {
+    const yId = docId(yesterday, outlet.id);
+    if (!store[yId]) {
+      store[yId] = buildRecord(outlet.id, yesterday, defaultTargets, [7, 3], 82, 'declared', `Manager ${outlet.shortName}`);
+    }
+  }
+
+  // Today's live realistic snapshot across URSELPJ outlets (mix of Declared, In Progress, and No Data)
+  const kajangToday = buildRecord(
+    'kajang',
+    today,
+    {
+      ufConsumer: [5, 5],
+      ufTvPack: [4, 6],
+      ufOtt: [5, 3],
+      umConsumer: [7, 6],
+      ezOwn: [7, 1],
+      deviceBundle: [3, 7],
+      ufSme: [3, 1],
+      businessSolution: [44, 6],
+      umSme: [1, 1],
+      smartHome: [1, 2],
+      smartDevices: [1, 5],
+    },
+    [6, 2],
+    99,
+    'in_progress'
+  );
+  kajangToday.auditTrail = [
+    {
+      id: 'seed-1',
+      timestamp: new Date(Date.now() - 12 * 60000).toISOString(),
+      timeLabel: '14:35',
+      kpiLabel: 'UF Consumer',
+      delta: 1,
+      newValue: 5,
+      staffName: 'Aina',
+      actionType: 'sale',
+    },
+    {
+      id: 'seed-2',
+      timestamp: new Date(Date.now() - 25 * 60000).toISOString(),
+      timeLabel: '14:22',
+      kpiLabel: 'Device Bundle',
+      delta: 1,
+      newValue: 7,
+      staffName: 'Farhan',
+      actionType: 'sale',
+    },
+    {
+      id: 'seed-3',
+      timestamp: new Date(Date.now() - 40 * 60000).toISOString(),
+      timeLabel: '14:07',
+      kpiLabel: 'Total Walk In',
+      delta: 1,
+      newValue: 99,
+      staffName: 'Aina',
+      actionType: 'walkin',
+    },
+  ];
+  store[docId(today, 'kajang')] = kajangToday;
+
+  store[docId(today, 'shah-alam')] = buildRecord(
+    'shah-alam',
+    today,
+    {
+      ufConsumer: [8, 9],
+      ufTvPack: [5, 6],
+      ufOtt: [5, 5],
+      umConsumer: [10, 11],
+      ezOwn: [6, 5],
+      deviceBundle: [5, 6],
+      ufSme: [4, 4],
+      businessSolution: [15, 14],
+      umSme: [2, 3],
+      smartHome: [2, 3],
+      smartDevices: [3, 4],
+    },
+    [11, 4],
+    132,
+    'declared',
+    'Hafiz (OM)'
+  );
+
+  store[docId(today, 'setapak')] = buildRecord(
+    'setapak',
+    today,
+    {
+      ufConsumer: [6, 6],
+      ufTvPack: [4, 4],
+      ufOtt: [4, 3],
+      umConsumer: [8, 7],
+      ezOwn: [5, 4],
+      deviceBundle: [4, 5],
+      ufSme: [3, 3],
+      businessSolution: [10, 9],
+      umSme: [2, 2],
+      smartHome: [2, 2],
+      smartDevices: [2, 2],
+    },
+    [7, 3],
+    95,
+    'declared',
+    'Siti (OM)'
+  );
+
+  store[docId(today, 'damansara-utama')] = buildRecord(
+    'damansara-utama',
+    today,
+    {
+      ufConsumer: [7, 7],
+      ufTvPack: [5, 6],
+      ufOtt: [5, 5],
+      umConsumer: [9, 8],
+      ezOwn: [6, 6],
+      deviceBundle: [4, 5],
+      ufSme: [4, 3],
+      businessSolution: [18, 16],
+      umSme: [2, 2],
+      smartHome: [3, 4],
+      smartDevices: [3, 4],
+    },
+    [8, 3],
+    118,
+    'declared',
+    'Jason (OM)'
+  );
+
+  store[docId(today, 'kepong')] = buildRecord(
+    'kepong',
+    today,
+    {
+      ufConsumer: [6, 4],
+      ufTvPack: [4, 3],
+      ufOtt: [4, 2],
+      umConsumer: [7, 5],
+      ezOwn: [5, 3],
+      deviceBundle: [3, 3],
+      ufSme: [2, 1],
+      businessSolution: [10, 5],
+      umSme: [1, 1],
+      smartHome: [1, 1],
+      smartDevices: [2, 2],
+    },
+    [5, 2],
+    74,
+    'in_progress'
+  );
+
+  store[docId(today, 'bukit-raja')] = buildRecord(
+    'bukit-raja',
+    today,
+    {
+      ufConsumer: [6, 5],
+      ufTvPack: [4, 4],
+      ufOtt: [4, 3],
+      umConsumer: [8, 6],
+      ezOwn: [5, 3],
+      deviceBundle: [4, 4],
+      ufSme: [3, 2],
+      businessSolution: [12, 8],
+      umSme: [2, 1],
+      smartHome: [2, 2],
+      smartDevices: [2, 3],
+    },
+    [6, 2],
+    88,
+    'in_progress'
+  );
+
+  store[docId(today, 'banting')] = buildRecord(
+    'banting',
+    today,
+    {
+      ufConsumer: [4, 3],
+      ufTvPack: [3, 3],
+      ufOtt: [3, 2],
+      umConsumer: [5, 4],
+      ezOwn: [3, 2],
+      deviceBundle: [2, 3],
+      ufSme: [2, 2],
+      businessSolution: [6, 4],
+      umSme: [1, 1],
+      smartHome: [1, 1],
+      smartDevices: [1, 2],
+    },
+    [4, 2],
+    54,
+    'in_progress'
+  );
+
+  // Kuala Selangor & Kuala Kubu Bharu intentionally start with No Data today so all 3 Regional statuses (Declared / In Progress / No Data) are visible!
+
+  writeLocalStore(store);
+  localStorage.setItem(SEED_FLAG_KEY, '1');
+}
+
+// ---------- Public Reactive API ----------
+
+export function subscribeDateRecords(
+  dateKey: string,
+  onChange: (recordsByOutlet: Record<string, OutletDayRecord>, mode: 'firebase' | 'local') => void,
+  onError?: (err: string) => void
+): Unsubscribe {
+  const db = getFirestoreInstance();
+
+  if (db) {
+    const q = query(collection(db, COLLECTION_NAME), where('dateKey', '==', dateKey));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const result: Record<string, OutletDayRecord> = {};
+        for (const outlet of OUTLETS) {
+          result[outlet.id] = createEmptyRecord(outlet.id, dateKey);
+        }
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as Partial<OutletDayRecord>;
+          if (data.outletId) {
+            result[data.outletId] = normalizeRecord(data, data.outletId, dateKey);
+          }
+        });
+        onChange(result, 'firebase');
+      },
+      (err) => {
+        console.error('Firestore listener error:', err);
+        onError?.(err.message);
+      }
+    );
+  }
+
+  // Local Live Sync fallback
+  ensureDemoSeedData();
+  getChannel();
+
+  const emit = () => {
+    const store = readLocalStore();
+    const result: Record<string, OutletDayRecord> = {};
+    for (const outlet of OUTLETS) {
+      const raw = store[docId(dateKey, outlet.id)];
+      result[outlet.id] = normalizeRecord(raw, outlet.id, dateKey);
+    }
+    onChange(result, 'local');
+  };
+
+  localListeners.add(emit);
+  const storageHandler = (e: StorageEvent) => {
+    if (e.key === LOCAL_STORAGE_KEY) emit();
+  };
+  window.addEventListener('storage', storageHandler);
+
+  emit();
+
+  return () => {
+    localListeners.delete(emit);
+    window.removeEventListener('storage', storageHandler);
+  };
+}
+
+export async function saveOutletRecord(record: OutletDayRecord): Promise<void> {
+  const updated: OutletDayRecord = {
+    ...record,
+    updatedAt: new Date().toISOString(),
+    auditTrail: record.auditTrail.slice(0, 60),
+  };
+
+  const db = getFirestoreInstance();
+  if (db) {
+    const ref = doc(db, COLLECTION_NAME, docId(updated.dateKey, updated.outletId));
+    await setDoc(ref, updated, { merge: true });
+    return;
+  }
+
+  const store = readLocalStore();
+  store[docId(updated.dateKey, updated.outletId)] = updated;
+  writeLocalStore(store);
+}
+
+export async function fetchOutletRecordOnce(
+  outletId: string,
+  dateKey: string
+): Promise<OutletDayRecord | null> {
+  const db = getFirestoreInstance();
+  if (db) {
+    const ref = doc(db, COLLECTION_NAME, docId(dateKey, outletId));
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    return normalizeRecord(snap.data() as Partial<OutletDayRecord>, outletId, dateKey);
+  }
+
+  ensureDemoSeedData();
+  const store = readLocalStore();
+  const raw = store[docId(dateKey, outletId)];
+  return raw ? normalizeRecord(raw, outletId, dateKey) : null;
+}

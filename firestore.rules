@@ -1,0 +1,28 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // URSELPJ Daily Sales & KPI Records
+    // Document ID format: YYYY-MM-DD_<outletId>
+    match /urselpj_daily_records/{recordId} {
+      // Allow read/write for the 9-outlet PIN web app.
+      // For stricter enterprise security, enable Firebase Auth (e.g. Anonymous or Custom Claims)
+      // and add `&& request.auth != null` below.
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasAll([
+        'outletId',
+        'dateKey',
+        'kpis',
+        'breakdown',
+        'totalWalkIn',
+        'eodStatus'
+      ])
+      && request.resource.data.outletId is string
+      && request.resource.data.dateKey is string
+      && request.resource.data.totalWalkIn is number
+      && request.resource.data.totalWalkIn >= 0
+      && request.resource.data.eodStatus in ['in_progress', 'declared'];
+      allow delete: if false;
+    }
+  }
+}
