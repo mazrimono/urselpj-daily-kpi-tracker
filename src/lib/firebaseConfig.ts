@@ -3,22 +3,17 @@ import type { FirebaseConfigData } from './storage';
 /**
  * Shared Firebase Web App configuration for project: urselpj-kpi
  *
- * Resolution order used by storage.ts:
- * 1. Vite environment variables (VITE_FIREBASE_*) set in Vercel or .env
- * 2. Hardcoded SHARED_FIREBASE_CONFIG below (once apiKey & appId are populated)
- * 3. Per-device localStorage override (via the in-app Cloud Sync modal)
- *
- * To hardcode directly in source so every new phone/laptop connects automatically
- * even without Vercel env vars, paste your apiKey, messagingSenderId, and appId
- * from Firebase Console -> Project Settings -> General -> Your apps -> Web app.
+ * Embedded directly in source so every staff phone and laptop opening
+ * https://urselpj-daily-kpi-tracker.vercel.app/ connects immediately
+ * to the live Cloud Firestore database with zero per-device setup.
  */
 export const SHARED_FIREBASE_CONFIG: FirebaseConfigData = {
-  apiKey: '',
+  apiKey: 'AIzaSyB4mTSSQaLuczpV287-y89wHJ0KEgMV70Q',
   authDomain: 'urselpj-kpi.firebaseapp.com',
   projectId: 'urselpj-kpi',
   storageBucket: 'urselpj-kpi.firebasestorage.app',
-  messagingSenderId: '',
-  appId: '',
+  messagingSenderId: '925371829447',
+  appId: '1:925371829447:web:e3920430e6ea72066302e2',
 };
 
 export function hasValidSharedFirebaseConfig(): boolean {
