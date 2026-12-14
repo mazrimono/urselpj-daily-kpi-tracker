@@ -16,6 +16,9 @@ import {
   Building2,
   Info,
   AlertTriangle,
+  CloudUpload,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import {
   OUTLETS,
@@ -37,7 +40,7 @@ import {
   getYesterdayDateKey,
   shiftDateKey,
 } from '../lib/dateUtils';
-import { fetchOutletRecordOnce } from '../lib/storage';
+import { fetchOutletRecordOnce, type SaveRecordResult } from '../lib/storage';
 import { generateOutletWhatsAppReport } from '../lib/exporters';
 import { ExportToolbar } from './ExportToolbar';
 
@@ -49,7 +52,12 @@ interface OutletTrackerTabProps {
   onChangeDate: (dateKey: string) => void;
   record: OutletDayRecord;
   allRecordsByOutlet: Record<string, OutletDayRecord>;
-  onSaveRecord: (nextRecord: OutletDayRecord) => Promise<void>;
+  syncMode: 'firebase' | 'local';
+  isSaving: boolean;
+  lastSyncedAt: string | null;
+  syncError: string | null;
+  onClearSyncError: () => void;
+  onSaveRecord: (nextRecord: OutletDayRecord) => Promise<SaveRecordResult>;
 }
 
 export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
@@ -60,11 +68,16 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
   onChangeDate,
   record,
   allRecordsByOutlet,
+  syncMode,
+  isSaving,
+  lastSyncedAt,
+  syncError,
+  onClearSyncError,
   onSaveRecord,
 }) => {
   const [targetEditMode, setTargetEditMode] = useState(false);
   const [staffName, setStaffName] = useState<string>(() => localStorage.getItem('urselpj_staff_name') || '');
-  const [toast, setToast] = useState<{ type: 'ok' | 'warn'; text: string } | null>(null);
+  const [toast, setToast] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [copyingTargets, setCopyingTargets] = useState(false);
   const [confirmDeclare, setConfirmDeclare] = useState(false);
 
@@ -73,9 +86,21 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
   const isLocked = record.eodStatus === 'declared';
   const canSwitchOutlet = session.role === 'regional_admin';
 
-  const showToast = (text: string, type: 'ok' | 'warn' = 'ok') => {
+  const showToast = (text: string, type: 'ok' | 'warn' | 'err' = 'ok') => {
     setToast({ text, type });
-    setTimeout(() => setToast(null), 3000);
+    setTimeout(() => setToast(null), type === 'err' ? 5000 : 3200);
+  };
+
+  const persistRecord = async (nextRecord: OutletDayRecord, successMessage?: string) => {
+    const res = await onSaveRecord(nextRecord);
+    if (!res.ok) {
+      showToast(`Sync failed: ${res.error || 'Unknown error'}`, 'err');
+      return false;
+    }
+    if (successMessage) {
+      showToast(successMessage, 'ok');
+    }
+    return true;
   };
 
   const handleStaffNameChange = (val: string) => {
@@ -115,7 +140,7 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
       },
       auditTrail: [makeAudit(label, delta, clamped, 'sale'), ...record.auditTrail],
     };
-    void onSaveRecord(nextRecord);
+    void persistRecord(nextRecord);
   };
 
   const updateKpiTarget = (key: MainKpiKey, nextVal: number) => {
@@ -129,7 +154,7 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
         [key]: { ...record.kpis[key], target: clamped },
       },
     };
-    void onSaveRecord(nextRecord);
+    void persistRecord(nextRecord);
   };
 
   const updateBreakdown = (key: BreakdownKpiKey, label: string, nextVal: number) => {
@@ -146,7 +171,7 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
       },
       auditTrail: [makeAudit(label, delta, clamped, 'breakdown'), ...record.auditTrail],
     };
-    void onSaveRecord(nextRecord);
+    void persistRecord(nextRecord);
   };
 
   const updateWalkIn = (nextVal: number) => {
@@ -160,7 +185,12 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
       totalWalkIn: clamped,
       auditTrail: [makeAudit('Total Walk In', delta, clamped, 'walkin'), ...record.auditTrail],
     };
-    void onSaveRecord(nextRecord);
+    void persistRecord(nextRecord);
+  };
+
+  const handleManualSync = async () => {
+    const dest = syncMode === 'firebase' ? 'Cloud Firestore' : 'Local Live Sync';
+    await persistRecord(record, `Synced ${outlet.shortName} (${formatDisplayDate(dateKey)}) to ${dest}!`);
   };
 
   const handleCopyYesterdayTarget = async () => {
@@ -204,8 +234,15 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
           ...record.auditTrail,
         ],
       };
-      await onSaveRecord(nextRecord);
-      showToast(`Copied ${sumCopied} total daily targets from ${formatDisplayDate(yesterdayKey)}!`);
+      await persistRecord(
+        nextRecord,
+        `Copied ${sumCopied} total daily targets from ${formatDisplayDate(yesterdayKey)}!`
+      );
+    } catch (err) {
+      showToast(
+        `Failed to fetch yesterday's targets: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        'err'
+      );
     } finally {
       setCopyingTargets(false);
     }
@@ -223,10 +260,15 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
         ...record.auditTrail,
       ],
     };
-    await onSaveRecord(nextRecord);
-    setTargetEditMode(false);
-    setConfirmDeclare(false);
-    showToast('End-of-Day sales declared and locked!');
+    const dest = syncMode === 'firebase' ? 'Cloud Firestore' : 'Local Live Sync';
+    const ok = await persistRecord(
+      nextRecord,
+      `End-of-Day sales declared & synced to ${dest}!`
+    );
+    if (ok) {
+      setTargetEditMode(false);
+      setConfirmDeclare(false);
+    }
   };
 
   const handleUnlockEod = async () => {
@@ -241,8 +283,7 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
         ...record.auditTrail,
       ],
     };
-    await onSaveRecord(nextRecord);
-    showToast('EOD unlocked. You may now amend figures.');
+    await persistRecord(nextRecord, 'EOD unlocked & synced. You may now amend figures.');
   };
 
   const renderKpiRow = (key: MainKpiKey, label: string, indented = false) => {
@@ -346,18 +387,42 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg border text-xs font-bold flex items-center gap-2 animate-pop-in ${
+          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg border text-xs font-bold flex items-center gap-2 animate-pop-in max-w-md ${
             toast.type === 'ok'
               ? 'bg-[#0B1F3A] text-white border-slate-700'
-              : 'bg-amber-50 text-amber-900 border-amber-300'
+              : toast.type === 'err'
+                ? 'bg-red-600 text-white border-red-700'
+                : 'bg-amber-50 text-amber-900 border-amber-300'
           }`}
         >
           {toast.type === 'ok' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : toast.type === 'err' ? (
+            <AlertCircle className="w-4 h-4 text-white shrink-0" />
           ) : (
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
           )}
           <span>{toast.text}</span>
+        </div>
+      )}
+
+      {/* Prominent Firestore Sync Error Banner */}
+      {syncError && (
+        <div className="bg-red-50 border border-red-300 rounded-2xl px-4 py-3 flex items-start justify-between gap-3 text-red-900 text-xs font-semibold">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-extrabold text-red-800">Cloud Sync Error</p>
+              <p className="font-mono text-[11px] text-red-700 mt-0.5 break-all">{syncError}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClearSyncError}
+            className="px-2.5 py-1 rounded-lg bg-white hover:bg-red-100 text-red-700 border border-red-200 font-bold shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -417,8 +482,20 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
             </div>
           </div>
 
-          {/* EOD Status Badge */}
-          <div className="flex items-center justify-between sm:justify-end gap-2">
+          {/* EOD Status Badge & Live Sync Indicator */}
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
+            {isSaving ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-[#0052CC] border border-blue-200">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                Syncing...
+              </span>
+            ) : lastSyncedAt ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                {syncMode === 'firebase' ? 'Firestore' : 'Synced'} {formatTimestampReadable(lastSyncedAt).slice(-5)}
+              </span>
+            ) : null}
+
             {isLocked ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300">
                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -438,13 +515,13 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
           </div>
         </div>
 
-        {/* Action Row: Copy Yesterday's Target, Target Setup Toggle, Staff Tag */}
+        {/* Action Row: Copy Yesterday's Target, Target Setup Toggle, Sync Now, Staff Tag */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-100">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               id="btn-copy-yesterday-target"
-              disabled={isLocked || copyingTargets}
+              disabled={isLocked || copyingTargets || isSaving}
               onClick={handleCopyYesterdayTarget}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-50 hover:bg-blue-100 text-[#0052CC] border border-blue-200 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
@@ -466,6 +543,21 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
               <Target className="w-3.5 h-3.5" />
               {targetEditMode ? 'Done Editing Targets' : 'Target Setup Mode'}
             </button>
+
+            <button
+              type="button"
+              id="btn-sync-now"
+              disabled={isSaving}
+              onClick={handleManualSync}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              {isSaving ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <CloudUpload className="w-3.5 h-3.5" />
+              )}
+              {isSaving ? 'Syncing...' : 'Save & Sync'}
+            </button>
           </div>
 
           {/* Optional Staff Name Tag */}
@@ -475,8 +567,8 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
               type="text"
               value={staffName}
               onChange={(e) => handleStaffNameChange(e.target.value)}
-              placeholder="Staff Name (for audit log)"
-              className="bg-transparent text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none w-40"
+              placeholder="Staff Name (auto-fill audit)"
+              className="bg-transparent text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none w-44"
             />
           </div>
         </div>
@@ -767,29 +859,40 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
             <button
               type="button"
               id="btn-declare-eod"
+              disabled={isSaving}
               onClick={() => setConfirmDeclare(true)}
-              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-extrabold bg-[#FF6B00] hover:bg-[#E05A00] text-white shadow-md transition-all cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-extrabold bg-[#FF6B00] hover:bg-[#E05A00] disabled:opacity-55 disabled:cursor-not-allowed text-white shadow-md transition-all cursor-pointer shrink-0"
             >
-              <Lock className="w-4 h-4" />
-              Declare End-of-Day Sales
+              {isSaving ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Lock className="w-4 h-4" />
+              )}
+              {isSaving ? 'Syncing...' : 'Declare End-of-Day Sales'}
             </button>
           ) : (
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
+                disabled={isSaving}
                 onClick={() => setConfirmDeclare(false)}
-                className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+                className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 id="btn-confirm-declare-eod"
+                disabled={isSaving}
                 onClick={handleDeclareEod}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-extrabold bg-emerald-500 hover:bg-emerald-600 text-white shadow-md cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-extrabold bg-emerald-500 hover:bg-emerald-600 disabled:opacity-55 disabled:cursor-not-allowed text-white shadow-md cursor-pointer"
               >
-                <CheckCircle2 className="w-4 h-4" />
-                Confirm EOD Lock
+                {isSaving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4" />
+                )}
+                {isSaving ? 'Syncing to Firestore...' : 'Confirm EOD Lock'}
               </button>
             </div>
           )}

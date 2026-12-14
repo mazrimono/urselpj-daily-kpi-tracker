@@ -19,6 +19,7 @@ import {
   MAIN_KPI_KEYS,
 } from '../types/kpi';
 import { getTodayDateKey, getYesterdayDateKey } from './dateUtils';
+import { SHARED_FIREBASE_CONFIG, hasValidSharedFirebaseConfig } from './firebaseConfig';
 
 export interface FirebaseConfigData {
   apiKey: string;
@@ -83,7 +84,13 @@ export function getSavedFirebaseConfig(): FirebaseConfigData | null {
 }
 
 export function getActiveFirebaseConfig(): FirebaseConfigData | null {
-  return getSavedFirebaseConfig() || getEnvFirebaseConfig();
+  // 1. Build-time Vercel/.env config
+  const envCfg = getEnvFirebaseConfig();
+  if (envCfg) return envCfg;
+  // 2. Shared hardcoded config in src/lib/firebaseConfig.ts (project: urselpj-kpi)
+  if (hasValidSharedFirebaseConfig()) return SHARED_FIREBASE_CONFIG;
+  // 3. Per-device localStorage override
+  return getSavedFirebaseConfig();
 }
 
 export function isFirebaseConnected(): boolean {
@@ -459,6 +466,16 @@ export function ensureDemoSeedData(): void {
 
 // ---------- Public Reactive API ----------
 
+export interface SaveRecordResult {
+  ok: boolean;
+  mode: 'firebase' | 'local';
+  syncedAt: string;
+  error?: string;
+}
+
+/**
+ * Real-time listener for ALL 9 outlets on a given date (used by Regional Master Dashboard).
+ */
 export function subscribeDateRecords(
   dateKey: string,
   onChange: (recordsByOutlet: Record<string, OutletDayRecord>, mode: 'firebase' | 'local') => void,
@@ -477,15 +494,16 @@ export function subscribeDateRecords(
         }
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as Partial<OutletDayRecord>;
-          if (data.outletId) {
-            result[data.outletId] = normalizeRecord(data, data.outletId, dateKey);
+          const resolvedOutletId = data.outletId || docSnap.id.replace(`${dateKey}_`, '');
+          if (resolvedOutletId) {
+            result[resolvedOutletId] = normalizeRecord(data, resolvedOutletId, dateKey);
           }
         });
         onChange(result, 'firebase');
       },
       (err) => {
-        console.error('Firestore listener error:', err);
-        onError?.(err.message);
+        console.error('Firestore regional onSnapshot error:', err);
+        onError?.(err.message || 'Failed to subscribe to Firestore regional records.');
       }
     );
   }
@@ -518,23 +536,93 @@ export function subscribeDateRecords(
   };
 }
 
-export async function saveOutletRecord(record: OutletDayRecord): Promise<void> {
+/**
+ * Direct per-document onSnapshot listener keyed by YYYY-MM-DD_<outletId>
+ * (used by Outlet Live Tracker for immediate multi-device sync).
+ */
+export function subscribeOutletRecord(
+  dateKey: string,
+  outletId: string,
+  onChange: (record: OutletDayRecord, mode: 'firebase' | 'local') => void,
+  onError?: (err: string) => void
+): Unsubscribe {
+  const db = getFirestoreInstance();
+
+  if (db) {
+    const ref = doc(db, COLLECTION_NAME, docId(dateKey, outletId));
+    return onSnapshot(
+      ref,
+      (docSnap) => {
+        if (docSnap.exists()) {
+          onChange(
+            normalizeRecord(docSnap.data() as Partial<OutletDayRecord>, outletId, dateKey),
+            'firebase'
+          );
+        } else {
+          onChange(createEmptyRecord(outletId, dateKey), 'firebase');
+        }
+      },
+      (err) => {
+        console.error(`Firestore outlet onSnapshot error (${dateKey}_${outletId}):`, err);
+        onError?.(err.message || 'Failed to sync outlet record from Firestore.');
+      }
+    );
+  }
+
+  ensureDemoSeedData();
+  getChannel();
+
+  const emit = () => {
+    const store = readLocalStore();
+    const raw = store[docId(dateKey, outletId)];
+    onChange(normalizeRecord(raw, outletId, dateKey), 'local');
+  };
+
+  localListeners.add(emit);
+  const storageHandler = (e: StorageEvent) => {
+    if (e.key === LOCAL_STORAGE_KEY) emit();
+  };
+  window.addEventListener('storage', storageHandler);
+
+  emit();
+
+  return () => {
+    localListeners.delete(emit);
+    window.removeEventListener('storage', storageHandler);
+  };
+}
+
+export async function saveOutletRecord(record: OutletDayRecord): Promise<SaveRecordResult> {
+  const syncedAt = new Date().toISOString();
   const updated: OutletDayRecord = {
     ...record,
-    updatedAt: new Date().toISOString(),
+    updatedAt: syncedAt,
     auditTrail: record.auditTrail.slice(0, 60),
   };
 
   const db = getFirestoreInstance();
   if (db) {
-    const ref = doc(db, COLLECTION_NAME, docId(updated.dateKey, updated.outletId));
-    await setDoc(ref, updated, { merge: true });
-    return;
+    try {
+      const ref = doc(db, COLLECTION_NAME, docId(updated.dateKey, updated.outletId));
+      await setDoc(ref, updated, { merge: true });
+      return { ok: true, mode: 'firebase', syncedAt };
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unknown Firestore write error';
+      console.error('Firestore saveOutletRecord failed:', err);
+      return { ok: false, mode: 'firebase', syncedAt, error: message };
+    }
   }
 
-  const store = readLocalStore();
-  store[docId(updated.dateKey, updated.outletId)] = updated;
-  writeLocalStore(store);
+  try {
+    const store = readLocalStore();
+    store[docId(updated.dateKey, updated.outletId)] = updated;
+    writeLocalStore(store);
+    return { ok: true, mode: 'local', syncedAt };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to write local storage';
+    return { ok: false, mode: 'local', syncedAt, error: message };
+  }
 }
 
 export async function fetchOutletRecordOnce(

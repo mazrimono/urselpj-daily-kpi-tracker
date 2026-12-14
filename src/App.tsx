@@ -7,6 +7,7 @@ import {
   LogOut,
   ShieldCheck,
   Store,
+  KeyRound,
 } from 'lucide-react';
 import {
   OUTLETS,
@@ -15,11 +16,17 @@ import {
   type OutletDayRecord,
 } from './types/kpi';
 import { getTodayDateKey } from './lib/dateUtils';
-import { subscribeDateRecords, saveOutletRecord } from './lib/storage';
+import {
+  subscribeDateRecords,
+  subscribeOutletRecord,
+  saveOutletRecord,
+  type SaveRecordResult,
+} from './lib/storage';
 import { PinGateModal } from './components/PinGateModal';
 import { OutletTrackerTab } from './components/OutletTrackerTab';
 import { RegionalDashboardTab } from './components/RegionalDashboardTab';
 import { FirebaseConfigModal } from './components/FirebaseConfigModal';
+import { PinReferenceModal } from './components/PinReferenceModal';
 
 const SESSION_KEY = 'urselpj_auth_session_v1';
 
@@ -39,17 +46,50 @@ export default function App() {
   );
   const [dateKey, setDateKey] = useState<string>(() => getTodayDateKey());
   const [recordsByOutlet, setRecordsByOutlet] = useState<Record<string, OutletDayRecord>>({});
+  const [activeOutletRecord, setActiveOutletRecord] = useState<OutletDayRecord | null>(null);
   const [syncMode, setSyncMode] = useState<'firebase' | 'local'>('local');
   const [syncVersion, setSyncVersion] = useState(0);
+  const [isSaving, setIsSaving] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [fbModalOpen, setFbModalOpen] = useState(false);
+  const [pinRefModalOpen, setPinRefModalOpen] = useState(false);
 
+  // 1. Real-time onSnapshot listener for all 9 outlets on selected date (Regional Master Dashboard)
   useEffect(() => {
-    const unsub = subscribeDateRecords(dateKey, (data, mode) => {
-      setRecordsByOutlet(data);
-      setSyncMode(mode);
-    });
+    const unsub = subscribeDateRecords(
+      dateKey,
+      (data, mode) => {
+        setRecordsByOutlet(data);
+        setSyncMode(mode);
+        setSyncError(null);
+      },
+      (err) => {
+        setSyncError(`Regional Firestore listener error: ${err}`);
+      }
+    );
     return () => unsub();
   }, [dateKey, syncVersion]);
+
+  // 2. Direct per-document onSnapshot listener keyed by YYYY-MM-DD_<outletId> (Outlet Live Tracker)
+  useEffect(() => {
+    const unsub = subscribeOutletRecord(
+      dateKey,
+      selectedOutletId,
+      (rec, mode) => {
+        setActiveOutletRecord(rec);
+        setSyncMode(mode);
+        setRecordsByOutlet((prev) => ({
+          ...prev,
+          [rec.outletId]: rec,
+        }));
+      },
+      (err) => {
+        setSyncError(`Outlet Firestore sync error: ${err}`);
+      }
+    );
+    return () => unsub();
+  }, [dateKey, selectedOutletId, syncVersion]);
 
   const handleAuthenticated = (nextSession: AuthSession) => {
     setSession(nextSession);
@@ -68,16 +108,33 @@ export default function App() {
   }
 
   const currentRecord =
-    recordsByOutlet[selectedOutletId] || createEmptyRecord(selectedOutletId, dateKey);
+    activeOutletRecord &&
+    activeOutletRecord.outletId === selectedOutletId &&
+    activeOutletRecord.dateKey === dateKey
+      ? activeOutletRecord
+      : recordsByOutlet[selectedOutletId] || createEmptyRecord(selectedOutletId, dateKey);
+
   const activeOutlet = OUTLETS.find((o) => o.id === selectedOutletId) || OUTLETS[0];
 
-  const handleSaveRecord = async (nextRecord: OutletDayRecord) => {
+  const handleSaveRecord = async (nextRecord: OutletDayRecord): Promise<SaveRecordResult> => {
+    setIsSaving(true);
+    setSyncError(null);
     // Optimistic update for snappy mobile tap feedback
+    setActiveOutletRecord(nextRecord);
     setRecordsByOutlet((prev) => ({
       ...prev,
       [nextRecord.outletId]: nextRecord,
     }));
-    await saveOutletRecord(nextRecord);
+
+    const result = await saveOutletRecord(nextRecord);
+    setIsSaving(false);
+
+    if (result.ok) {
+      setLastSyncedAt(result.syncedAt);
+    } else {
+      setSyncError(result.error || 'Failed to save changes to Firestore.');
+    }
+    return result;
   };
 
   const handleJumpToOutlet = (outletId: string) => {
@@ -110,6 +167,18 @@ export default function App() {
 
           {/* Right Utility Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Outlet PINs & SOP Reference Button */}
+            <button
+              type="button"
+              id="btn-pin-reference"
+              onClick={() => setPinRefModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/10 hover:bg-white/20 text-blue-100 border border-white/15 transition-colors cursor-pointer"
+              title="View 9-Outlet PIN Reference & Daily SOP"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-[#FF6B00]" />
+              <span className="hidden sm:inline">PINs &amp; SOP</span>
+            </button>
+
             {/* Sync Status Pill */}
             <button
               type="button"
@@ -209,6 +278,11 @@ export default function App() {
             onChangeDate={setDateKey}
             record={currentRecord}
             allRecordsByOutlet={recordsByOutlet}
+            syncMode={syncMode}
+            isSaving={isSaving}
+            lastSyncedAt={lastSyncedAt}
+            syncError={syncError}
+            onClearSyncError={() => setSyncError(null)}
             onSaveRecord={handleSaveRecord}
           />
         ) : (
@@ -227,7 +301,16 @@ export default function App() {
         isOpen={fbModalOpen}
         syncMode={syncMode}
         onClose={() => setFbModalOpen(false)}
-        onConfigChanged={() => setSyncVersion((v) => v + 1)}
+        onConfigChanged={() => {
+          setSyncError(null);
+          setSyncVersion((v) => v + 1);
+        }}
+      />
+
+      {/* Outlet PIN Reference & SOP Modal */}
+      <PinReferenceModal
+        isOpen={pinRefModalOpen}
+        onClose={() => setPinRefModalOpen(false)}
       />
     </div>
   );
