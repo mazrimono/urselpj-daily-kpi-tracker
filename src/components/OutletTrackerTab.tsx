@@ -123,7 +123,7 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
     newValue,
     staffName: staffName.trim() || (session.role === 'regional_admin' ? 'Regional Admin' : 'Store Staff'),
     actionType,
-    note,
+    ...(note ? { note } : {}),
   });
 
   const updateKpiActual = (key: MainKpiKey, label: string, nextVal: number) => {

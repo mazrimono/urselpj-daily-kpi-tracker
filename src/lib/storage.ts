@@ -594,11 +594,13 @@ export function subscribeOutletRecord(
 
 export async function saveOutletRecord(record: OutletDayRecord): Promise<SaveRecordResult> {
   const syncedAt = new Date().toISOString();
-  const updated: OutletDayRecord = {
-    ...record,
-    updatedAt: syncedAt,
-    auditTrail: record.auditTrail.slice(0, 60),
-  };
+  const updated: OutletDayRecord = JSON.parse(
+    JSON.stringify({
+      ...record,
+      updatedAt: syncedAt,
+      auditTrail: record.auditTrail.slice(0, 60),
+    })
+  );
 
   const db = getFirestoreInstance();
   if (db) {
