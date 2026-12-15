@@ -26,26 +26,56 @@ import {
 import { formatDisplayDate, shiftDateKey } from '../lib/dateUtils';
 import { generateRegionalWhatsAppReport } from '../lib/exporters';
 import { ExportToolbar } from './ExportToolbar';
+import { RegionalPerformanceAnalytics } from './RegionalPerformanceAnalytics';
 
 interface RegionalDashboardTabProps {
   session: AuthSession;
   dateKey: string;
+  yesterdayDateKey: string;
   onChangeDate: (dateKey: string) => void;
   recordsByOutlet: Record<string, OutletDayRecord>;
+  yesterdayRecordsByOutlet: Record<string, OutletDayRecord>;
   onJumpToOutlet: (outletId: string) => void;
 }
 
 export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
   session,
   dateKey,
+  yesterdayDateKey,
   onChangeDate,
   recordsByOutlet,
+  yesterdayRecordsByOutlet,
   onJumpToOutlet,
 }) => {
   const agg = aggregateRegionalRecords(dateKey, recordsByOutlet);
   const aggTotals = calcRecordTotals(agg);
+  const yestAgg = aggregateRegionalRecords(yesterdayDateKey, yesterdayRecordsByOutlet);
+  const yestTotals = calcRecordTotals(yestAgg);
   const totalAchBadge = getAchievementBadgeStyle(aggTotals.totalAchievement);
   const simBadge = getSimContractBadgeStyle(aggTotals.simContractPct);
+  const yestShort = formatDisplayDate(yesterdayDateKey).slice(0, 5);
+
+  const salesDiff = aggTotals.totalActual - yestTotals.totalActual;
+  const walkInDiff = agg.totalWalkIn - yestAgg.totalWalkIn;
+  const convDiff = aggTotals.salesConversion - yestTotals.salesConversion;
+
+  const renderMiniDelta = (diff: number, yestLabel: string, suffix = '') => {
+    if (!yestTotals.hasData) {
+      return <span className="text-[11px] font-medium text-slate-400">No data on {yestShort}</span>;
+    }
+    const isUp = diff > 0;
+    const isDown = diff < 0;
+    return (
+      <span
+        className={`text-[11px] font-bold font-mono tabular-nums ${
+          isUp ? 'text-emerald-700' : isDown ? 'text-red-600' : 'text-slate-500'
+        }`}
+      >
+        {isUp ? `▲ +${diff}${suffix}` : isDown ? `▼ ${diff}${suffix}` : `— 0${suffix}`}{' '}
+        <span className="font-sans font-medium text-slate-400">vs {yestLabel}</span>
+      </span>
+    );
+  };
 
   let declaredCount = 0;
   let inProgressCount = 0;
@@ -154,7 +184,7 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
         </div>
       </div>
 
-      {/* Top Regional KPI Summary Cards */}
+      {/* Top Regional KPI Summary Cards (with Yesterday vs Today deltas) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
           <div className="flex items-center justify-between text-slate-500 mb-1.5">
@@ -169,9 +199,9 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
               / {aggTotals.totalTarget}
             </span>
           </div>
-          <div className="mt-2">
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span
-              className="inline-flex items-center px-2.5 py-0.5 rounded-lg font-mono text-xs font-extrabold border tabular-nums"
+              className="inline-flex items-center px-2 py-0.5 rounded-lg font-mono text-[11px] font-extrabold border tabular-nums"
               style={{
                 backgroundColor: totalAchBadge.bg,
                 color: totalAchBadge.text,
@@ -180,6 +210,7 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
             >
               {aggTotals.totalAchievement}% Ach
             </span>
+            {renderMiniDelta(salesDiff, `${yestTotals.totalActual} (${yestShort})`)}
           </div>
         </div>
 
@@ -191,7 +222,9 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
           <p className="font-mono text-2xl font-extrabold text-[#0B1F3A] tabular-nums">
             {agg.totalWalkIn}
           </p>
-          <p className="text-[11px] font-medium text-slate-400 mt-2">Across 9 outlets</p>
+          <div className="mt-2">
+            {renderMiniDelta(walkInDiff, `${yestAgg.totalWalkIn} (${yestShort})`)}
+          </div>
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
@@ -202,9 +235,9 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
           <p className="font-mono text-2xl font-extrabold text-[#0052CC] tabular-nums">
             {aggTotals.salesConversion}%
           </p>
-          <p className="text-[11px] font-medium text-slate-400 mt-2">
-            {aggTotals.totalActual} sales ÷ {agg.totalWalkIn} walk-ins
-          </p>
+          <div className="mt-2">
+            {renderMiniDelta(convDiff, `${yestTotals.salesConversion}% (${yestShort})`, '%')}
+          </div>
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
@@ -338,6 +371,15 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
           })}
         </div>
       </div>
+
+      {/* Yesterday vs Today Performance Comparison & Highest/Lowest by KPI Element */}
+      <RegionalPerformanceAnalytics
+        dateKey={dateKey}
+        yesterdayDateKey={yesterdayDateKey}
+        recordsByOutlet={recordsByOutlet}
+        yesterdayRecordsByOutlet={yesterdayRecordsByOutlet}
+        onJumpToOutlet={onJumpToOutlet}
+      />
 
       {/* EOD Export Toolbar (Regional Master View) */}
       <ExportToolbar

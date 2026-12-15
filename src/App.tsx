@@ -15,7 +15,7 @@ import {
   type AuthSession,
   type OutletDayRecord,
 } from './types/kpi';
-import { getTodayDateKey } from './lib/dateUtils';
+import { getTodayDateKey, getYesterdayDateKey } from './lib/dateUtils';
 import {
   subscribeDateRecords,
   subscribeOutletRecord,
@@ -45,7 +45,11 @@ export default function App() {
     () => session?.outletId || 'kajang'
   );
   const [dateKey, setDateKey] = useState<string>(() => getTodayDateKey());
+  const yesterdayDateKey = getYesterdayDateKey(dateKey);
   const [recordsByOutlet, setRecordsByOutlet] = useState<Record<string, OutletDayRecord>>({});
+  const [yesterdayRecordsByOutlet, setYesterdayRecordsByOutlet] = useState<
+    Record<string, OutletDayRecord>
+  >({});
   const [activeOutletRecord, setActiveOutletRecord] = useState<OutletDayRecord | null>(null);
   const [syncMode, setSyncMode] = useState<'firebase' | 'local'>('local');
   const [syncVersion, setSyncVersion] = useState(0);
@@ -74,6 +78,18 @@ export default function App() {
     );
     return () => unsub();
   }, [dateKey, syncVersion, session?.role]);
+
+  // 1b. Real-time onSnapshot listener for yesterday's 9-outlet records (for Yesterday vs Today comparison)
+  useEffect(() => {
+    if (session?.role !== 'regional_admin') {
+      setYesterdayRecordsByOutlet({});
+      return;
+    }
+    const unsub = subscribeDateRecords(yesterdayDateKey, (data) => {
+      setYesterdayRecordsByOutlet(data);
+    });
+    return () => unsub();
+  }, [yesterdayDateKey, syncVersion, session?.role]);
 
   // 2. Direct per-document onSnapshot listener keyed by YYYY-MM-DD_<outletId> (Outlet Live Tracker)
   useEffect(() => {
@@ -285,8 +301,10 @@ export default function App() {
           <RegionalDashboardTab
             session={session}
             dateKey={dateKey}
+            yesterdayDateKey={yesterdayDateKey}
             onChangeDate={setDateKey}
             recordsByOutlet={recordsByOutlet}
+            yesterdayRecordsByOutlet={yesterdayRecordsByOutlet}
             onJumpToOutlet={handleJumpToOutlet}
           />
         ) : (
