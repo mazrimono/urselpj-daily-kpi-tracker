@@ -51,6 +51,7 @@ export default function App() {
     Record<string, OutletDayRecord>
   >({});
   const [activeOutletRecord, setActiveOutletRecord] = useState<OutletDayRecord | null>(null);
+  const [yesterdayOutletRecord, setYesterdayOutletRecord] = useState<OutletDayRecord | null>(null);
   const [syncMode, setSyncMode] = useState<'firebase' | 'local'>('local');
   const [syncVersion, setSyncVersion] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
@@ -111,6 +112,14 @@ export default function App() {
     return () => unsub();
   }, [dateKey, selectedOutletId, syncVersion]);
 
+  // 2b. Direct per-document onSnapshot listener for yesterday's selected outlet record
+  useEffect(() => {
+    const unsub = subscribeOutletRecord(yesterdayDateKey, selectedOutletId, (rec) => {
+      setYesterdayOutletRecord(rec);
+    });
+    return () => unsub();
+  }, [yesterdayDateKey, selectedOutletId, syncVersion]);
+
   const handleAuthenticated = (nextSession: AuthSession) => {
     setSession(nextSession);
     setSelectedOutletId(nextSession.outletId);
@@ -133,6 +142,14 @@ export default function App() {
     activeOutletRecord.dateKey === dateKey
       ? activeOutletRecord
       : recordsByOutlet[selectedOutletId] || createEmptyRecord(selectedOutletId, dateKey);
+
+  const currentYesterdayRecord =
+    yesterdayOutletRecord &&
+    yesterdayOutletRecord.outletId === selectedOutletId &&
+    yesterdayOutletRecord.dateKey === yesterdayDateKey
+      ? yesterdayOutletRecord
+      : yesterdayRecordsByOutlet[selectedOutletId] ||
+        createEmptyRecord(selectedOutletId, yesterdayDateKey);
 
   const activeOutlet = OUTLETS.find((o) => o.id === selectedOutletId) || OUTLETS[0];
 
@@ -313,8 +330,10 @@ export default function App() {
             selectedOutletId={selectedOutletId}
             onSelectOutlet={setSelectedOutletId}
             dateKey={dateKey}
+            yesterdayDateKey={yesterdayDateKey}
             onChangeDate={setDateKey}
             record={currentRecord}
+            yesterdayRecord={currentYesterdayRecord}
             allRecordsByOutlet={
               session.role === 'regional_admin'
                 ? recordsByOutlet

@@ -43,14 +43,17 @@ import {
 import { fetchOutletRecordOnce, type SaveRecordResult } from '../lib/storage';
 import { generateOutletWhatsAppReport } from '../lib/exporters';
 import { ExportToolbar } from './ExportToolbar';
+import { OutletPerformanceAnalytics } from './OutletPerformanceAnalytics';
 
 interface OutletTrackerTabProps {
   session: AuthSession;
   selectedOutletId: string;
   onSelectOutlet: (outletId: string) => void;
   dateKey: string;
+  yesterdayDateKey: string;
   onChangeDate: (dateKey: string) => void;
   record: OutletDayRecord;
+  yesterdayRecord: OutletDayRecord;
   allRecordsByOutlet: Record<string, OutletDayRecord>;
   syncMode: 'firebase' | 'local';
   isSaving: boolean;
@@ -65,8 +68,10 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
   selectedOutletId,
   onSelectOutlet,
   dateKey,
+  yesterdayDateKey,
   onChangeDate,
   record,
+  yesterdayRecord,
   allRecordsByOutlet,
   syncMode,
   isSaving,
@@ -898,6 +903,15 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
           )}
         </div>
       )}
+
+      {/* Yesterday vs Today Outlet Performance Comparison & Highest/Lowest KPI Elements */}
+      <OutletPerformanceAnalytics
+        outletName={outlet.name}
+        dateKey={dateKey}
+        yesterdayDateKey={yesterdayDateKey}
+        record={record}
+        yesterdayRecord={yesterdayRecord}
+      />
 
       {/* EOD Export Toolbar (Outlet View) */}
       <ExportToolbar
