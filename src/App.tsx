@@ -154,8 +154,12 @@ export default function App() {
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-15 flex items-center justify-between gap-2">
           {/* Brand Title */}
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#FF6B00] flex items-center justify-center font-extrabold text-base shadow-sm shrink-0">
-              U
+            <div className="h-10 px-1.5 rounded-xl bg-white flex items-center justify-center shadow-sm shrink-0">
+              <img
+                src="/urselpj-logo.png"
+                alt="URSELPJ"
+                className="h-8 w-auto object-contain select-none"
+              />
             </div>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-extrabold tracking-tight leading-tight truncate">

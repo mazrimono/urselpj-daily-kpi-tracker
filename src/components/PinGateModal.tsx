@@ -93,30 +93,27 @@ export const PinGateModal: React.FC<PinGateModalProps> = ({ onAuthenticated }) =
       />
 
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200/80 overflow-hidden relative z-10 animate-pop-in">
-        {/* Top Brand Header */}
-        <div className="bg-gradient-to-r from-[#0B1F3A] via-[#003D99] to-[#0052CC] px-6 py-5 text-white">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-[#FF6B00] flex items-center justify-center shadow-md font-extrabold text-lg tracking-tight">
-                U
-              </div>
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-widest text-blue-200">
-                  Unifi Retail Selangor &amp; PJ
-                </p>
-                <h1 className="text-lg font-extrabold tracking-tight leading-tight">
-                  URSELPJ Daily KPI System
-                </h1>
-              </div>
-            </div>
-            <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center">
-              <Lock className="w-4 h-4 text-orange-300" />
-            </div>
+        {/* Official URSELPJ Logo Header */}
+        <div className="bg-white px-6 pt-5 pb-4 text-center border-b border-slate-100">
+          <img
+            src="/urselpj-logo.png"
+            alt="URSELPJ — Unifi Retail Selangor & PJ"
+            className="h-24 sm:h-28 w-auto mx-auto object-contain select-none"
+          />
+        </div>
+
+        {/* Corporate Sub-Banner */}
+        <div className="bg-gradient-to-r from-[#0B1F3A] via-[#003D99] to-[#0052CC] px-5 py-2.5 text-white flex items-center justify-between">
+          <h1 className="text-xs sm:text-sm font-extrabold tracking-wide uppercase">
+            Daily Sales &amp; KPI Capture System
+          </h1>
+          <div className="w-7 h-7 rounded-full bg-white/10 flex items-center justify-center shrink-0">
+            <Lock className="w-3.5 h-3.5 text-orange-300" />
           </div>
         </div>
 
         {/* Form Body */}
-        <div className="p-6 space-y-5">
+        <div className="p-5 sm:p-6 space-y-4">
           {/* Outlet Selector */}
           <div>
             <label
