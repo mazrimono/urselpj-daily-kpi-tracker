@@ -4,7 +4,7 @@ A mobile-first Daily Sales, Walk-In, and End-of-Day (EOD) KPI Tracking web appli
 
 ## Features
 
-- **4-Digit PIN Access Control**: Strict 9-outlet selector with per-outlet PINs (`1001`–`1009`) and Regional State Head master PIN (`9999`).
+- **4-Digit PIN Access Control**: Strict 9-outlet selector with per-outlet PINs (`1001`–`1009`) and Regional State Head master PIN (`5445`).
 - **Tab 1 — Outlet Live Tracker**:
   - One-click **Copy Yesterday's Target** & toggleable **Target Setup Mode**.
   - Mobile-friendly `+1` / `-1` quick-tap steppers + direct numeric inputs across the exact 4-section KPI template (`CONSUMER`, `SME`, `SMART DEVICES / SMART HOME`, `SUMMARY & CONVERSION`).
@@ -32,7 +32,7 @@ A mobile-first Daily Sales, Walk-In, and End-of-Day (EOD) KPI Tracking web appli
 | Unifi Store Kuala Selangor | `1007` |
 | Unifi Store Kuala Kubu Bharu | `1008` |
 | Unifi Store Banting | `1009` |
-| **Regional Admin / State Head (All 9 Outlets)** | **`9999`** |
+| **Regional Admin / State Head (All 9 Outlets)** | **`5445`** |
 
 ## Local Development
 

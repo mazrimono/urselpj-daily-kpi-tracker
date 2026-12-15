@@ -5,7 +5,7 @@ export interface OutletConfig {
   pin: string;
 }
 
-export const REGIONAL_MASTER_PIN = '9999';
+export const REGIONAL_MASTER_PIN = '5445';
 
 export const OUTLETS: OutletConfig[] = [
   { id: 'shah-alam', name: 'Unifi Store Shah Alam', shortName: 'Shah Alam', pin: '1001' },

@@ -239,7 +239,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Navigation Bar (Regional Master tab shown to Regional Admin / State Head 9999 only) */}
+        {/* Navigation Bar (Regional Master tab shown to Regional Admin / State Head 5445 only) */}
         <div className="bg-[#132F56] border-t border-white/10">
           <div className="max-w-6xl mx-auto px-3 sm:px-6 flex gap-1.5 py-2">
             <button
