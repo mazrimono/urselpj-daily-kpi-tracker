@@ -372,15 +372,6 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
         </div>
       </div>
 
-      {/* Yesterday vs Today Performance Comparison & Highest/Lowest by KPI Element */}
-      <RegionalPerformanceAnalytics
-        dateKey={dateKey}
-        yesterdayDateKey={yesterdayDateKey}
-        recordsByOutlet={recordsByOutlet}
-        yesterdayRecordsByOutlet={yesterdayRecordsByOutlet}
-        onJumpToOutlet={onJumpToOutlet}
-      />
-
       {/* EOD Export Toolbar (Regional Master View) */}
       <ExportToolbar
         reportCardOptions={{
@@ -393,6 +384,15 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
         whatsAppText={generateRegionalWhatsAppReport(dateKey, recordsByOutlet)}
         dateKey={dateKey}
         allRecordsByOutlet={recordsByOutlet}
+      />
+
+      {/* Yesterday vs Today Performance Comparison & Highest/Lowest by KPI Element */}
+      <RegionalPerformanceAnalytics
+        dateKey={dateKey}
+        yesterdayDateKey={yesterdayDateKey}
+        recordsByOutlet={recordsByOutlet}
+        yesterdayRecordsByOutlet={yesterdayRecordsByOutlet}
+        onJumpToOutlet={onJumpToOutlet}
       />
 
       {/* High-Contrast Official Spreadsheet Consolidated KPI Table */}

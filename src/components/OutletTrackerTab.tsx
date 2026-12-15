@@ -904,15 +904,6 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
         </div>
       )}
 
-      {/* Yesterday vs Today Outlet Performance Comparison & Highest/Lowest KPI Elements */}
-      <OutletPerformanceAnalytics
-        outletName={outlet.name}
-        dateKey={dateKey}
-        yesterdayDateKey={yesterdayDateKey}
-        record={record}
-        yesterdayRecord={yesterdayRecord}
-      />
-
       {/* EOD Export Toolbar (Outlet View) */}
       <ExportToolbar
         reportCardOptions={{
@@ -928,6 +919,15 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
         whatsAppText={generateOutletWhatsAppReport(outlet.name, record)}
         dateKey={dateKey}
         allRecordsByOutlet={allRecordsByOutlet}
+      />
+
+      {/* Yesterday vs Today Outlet Performance Comparison & Highest/Lowest KPI Elements */}
+      <OutletPerformanceAnalytics
+        outletName={outlet.name}
+        dateKey={dateKey}
+        yesterdayDateKey={yesterdayDateKey}
+        record={record}
+        yesterdayRecord={yesterdayRecord}
       />
 
       {/* Live Audit Trail */}
