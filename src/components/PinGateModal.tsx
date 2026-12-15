@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ShieldCheck, Lock, Delete, ChevronDown, ChevronUp, Building2, KeyRound } from 'lucide-react';
+import { Lock, Delete, ChevronDown, Building2 } from 'lucide-react';
 import { OUTLETS, REGIONAL_MASTER_PIN, type AuthSession } from '../types/kpi';
 
 interface PinGateModalProps {
@@ -10,7 +10,6 @@ export const PinGateModal: React.FC<PinGateModalProps> = ({ onAuthenticated }) =
   const [selectedScope, setSelectedScope] = useState<string>('kajang');
   const [pin, setPin] = useState<string>('');
   const [error, setError] = useState<string>('');
-  const [showHint, setShowHint] = useState<boolean>(false);
 
   const attemptLogin = (candidatePin: string, scope: string) => {
     if (candidatePin.length !== 4) return;
@@ -238,60 +237,6 @@ export const PinGateModal: React.FC<PinGateModalProps> = ({ onAuthenticated }) =
             >
               <Delete className="w-5 h-5" />
             </button>
-          </div>
-
-          {/* Collapsible Default PIN Reference */}
-          <div className="border-t border-slate-100 pt-3">
-            <button
-              type="button"
-              onClick={() => setShowHint((v) => !v)}
-              className="w-full flex items-center justify-between text-xs font-semibold text-slate-500 hover:text-[#0052CC] transition-colors cursor-pointer py-1"
-            >
-              <span className="flex items-center gap-1.5">
-                <KeyRound className="w-3.5 h-3.5 text-[#FF6B00]" />
-                Default Outlet &amp; Master PIN Reference
-              </span>
-              {showHint ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </button>
-
-            {showHint && (
-              <div className="mt-2 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-2 animate-pop-in">
-                <div className="flex items-center justify-between pb-1.5 border-b border-slate-200">
-                  <span className="font-bold text-[#0052CC] flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5" /> Regional State Head
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedScope('regional_admin');
-                      setPin(REGIONAL_MASTER_PIN);
-                      attemptLogin(REGIONAL_MASTER_PIN, 'regional_admin');
-                    }}
-                    className="font-mono font-bold bg-[#FF6B00]/15 text-[#E05A00] px-2 py-0.5 rounded hover:bg-[#FF6B00] hover:text-white transition-colors cursor-pointer"
-                  >
-                    9999
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                  {OUTLETS.map((o) => (
-                    <div key={o.id} className="flex items-center justify-between">
-                      <span className="text-slate-600 truncate pr-1">{o.shortName}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedScope(o.id);
-                          setPin(o.pin);
-                          attemptLogin(o.pin, o.id);
-                        }}
-                        className="font-mono font-bold text-slate-800 hover:text-[#0052CC] cursor-pointer"
-                      >
-                        {o.pin}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         </div>
       </div>

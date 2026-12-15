@@ -167,17 +167,19 @@ export default function App() {
 
           {/* Right Utility Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Outlet PINs & SOP Reference Button */}
-            <button
-              type="button"
-              id="btn-pin-reference"
-              onClick={() => setPinRefModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/10 hover:bg-white/20 text-blue-100 border border-white/15 transition-colors cursor-pointer"
-              title="View 9-Outlet PIN Reference & Daily SOP"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-[#FF6B00]" />
-              <span className="hidden sm:inline">PINs &amp; SOP</span>
-            </button>
+            {/* Outlet PINs & SOP Reference Button (Regional Admin only) */}
+            {session.role === 'regional_admin' && (
+              <button
+                type="button"
+                id="btn-pin-reference"
+                onClick={() => setPinRefModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/10 hover:bg-white/20 text-blue-100 border border-white/15 transition-colors cursor-pointer"
+                title="View 9-Outlet PIN Reference & Daily SOP"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-[#FF6B00]" />
+                <span className="hidden sm:inline">PINs &amp; SOP</span>
+              </button>
+            )}
 
             {/* Sync Status Pill */}
             <button
