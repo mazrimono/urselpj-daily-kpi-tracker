@@ -55,8 +55,12 @@ export default function App() {
   const [fbModalOpen, setFbModalOpen] = useState(false);
   const [pinRefModalOpen, setPinRefModalOpen] = useState(false);
 
-  // 1. Real-time onSnapshot listener for all 9 outlets on selected date (Regional Master Dashboard)
+  // 1. Real-time onSnapshot listener for all 9 outlets on selected date (Regional Admin / State Head only)
   useEffect(() => {
+    if (session?.role !== 'regional_admin') {
+      setRecordsByOutlet({});
+      return;
+    }
     const unsub = subscribeDateRecords(
       dateKey,
       (data, mode) => {
@@ -69,7 +73,7 @@ export default function App() {
       }
     );
     return () => unsub();
-  }, [dateKey, syncVersion]);
+  }, [dateKey, syncVersion, session?.role]);
 
   // 2. Direct per-document onSnapshot listener keyed by YYYY-MM-DD_<outletId> (Outlet Live Tracker)
   useEffect(() => {
@@ -235,7 +239,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Two-Tab Navigation Bar */}
+        {/* Navigation Bar (Regional Master tab shown to Regional Admin / State Head 9999 only) */}
         <div className="bg-[#132F56] border-t border-white/10">
           <div className="max-w-6xl mx-auto px-3 sm:px-6 flex gap-1.5 py-2">
             <button
@@ -243,7 +247,7 @@ export default function App() {
               id="tab-outlet-tracker"
               onClick={() => setActiveTab('tracker')}
               className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
-                activeTab === 'tracker'
+                activeTab === 'tracker' || session.role !== 'regional_admin'
                   ? 'bg-[#0052CC] text-white shadow-sm'
                   : 'text-blue-200 hover:text-white hover:bg-white/10'
               }`}
@@ -252,26 +256,36 @@ export default function App() {
               <span>Outlet Live Tracker</span>
             </button>
 
-            <button
-              type="button"
-              id="tab-regional-dashboard"
-              onClick={() => setActiveTab('regional')}
-              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
-                activeTab === 'regional'
-                  ? 'bg-[#FF6B00] text-white shadow-sm'
-                  : 'text-blue-200 hover:text-white hover:bg-white/10'
-              }`}
-            >
-              <LayoutGrid className="w-4 h-4" />
-              <span>URSELPJ Regional Master (9 Outlets)</span>
-            </button>
+            {session.role === 'regional_admin' && (
+              <button
+                type="button"
+                id="tab-regional-dashboard"
+                onClick={() => setActiveTab('regional')}
+                className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
+                  activeTab === 'regional'
+                    ? 'bg-[#FF6B00] text-white shadow-sm'
+                    : 'text-blue-200 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span>URSELPJ Regional Master (9 Outlets)</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       {/* Main Content Container */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 pt-4">
-        {activeTab === 'tracker' ? (
+        {session.role === 'regional_admin' && activeTab === 'regional' ? (
+          <RegionalDashboardTab
+            session={session}
+            dateKey={dateKey}
+            onChangeDate={setDateKey}
+            recordsByOutlet={recordsByOutlet}
+            onJumpToOutlet={handleJumpToOutlet}
+          />
+        ) : (
           <OutletTrackerTab
             session={session}
             selectedOutletId={selectedOutletId}
@@ -279,21 +293,17 @@ export default function App() {
             dateKey={dateKey}
             onChangeDate={setDateKey}
             record={currentRecord}
-            allRecordsByOutlet={recordsByOutlet}
+            allRecordsByOutlet={
+              session.role === 'regional_admin'
+                ? recordsByOutlet
+                : { [selectedOutletId]: currentRecord }
+            }
             syncMode={syncMode}
             isSaving={isSaving}
             lastSyncedAt={lastSyncedAt}
             syncError={syncError}
             onClearSyncError={() => setSyncError(null)}
             onSaveRecord={handleSaveRecord}
-          />
-        ) : (
-          <RegionalDashboardTab
-            session={session}
-            dateKey={dateKey}
-            onChangeDate={setDateKey}
-            recordsByOutlet={recordsByOutlet}
-            onJumpToOutlet={handleJumpToOutlet}
           />
         )}
       </main>

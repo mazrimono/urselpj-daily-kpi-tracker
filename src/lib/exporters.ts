@@ -479,6 +479,8 @@ export function exportAllOutletsCsv(
   };
 
   const rows: string[] = [headers.map(escapeCsv).join(',')];
+  let exportedCount = 0;
+  let singleOutletId = '';
 
   for (const outlet of OUTLETS) {
     const rec = recordsByOutlet[outlet.id];
@@ -487,17 +489,24 @@ export function exportAllOutletsCsv(
     const status =
       rec.eodStatus === 'declared' ? 'DECLARED' : t.hasData ? 'IN PROGRESS' : 'NO DATA';
     rows.push(buildRow(outlet.name, status, rec).join(','));
+    exportedCount++;
+    singleOutletId = outlet.id;
   }
 
-  const regionalAgg = aggregateRegionalRecords(dateKey, recordsByOutlet);
-  rows.push(buildRow('URSELPJ REGIONAL TOTAL (ALL 9 OUTLETS)', 'CONSOLIDATED', regionalAgg).join(','));
+  if (exportedCount > 1) {
+    const regionalAgg = aggregateRegionalRecords(dateKey, recordsByOutlet);
+    rows.push(buildRow('URSELPJ REGIONAL TOTAL (ALL 9 OUTLETS)', 'CONSOLIDATED', regionalAgg).join(','));
+  }
 
   const bom = '\uFEFF';
   const blob = new Blob([bom + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `URSELPJ_Daily_KPI_9Outlets_${dateKey}.csv`;
+  link.download =
+    exportedCount === 1
+      ? `URSELPJ_${singleOutletId}_${dateKey}.csv`
+      : `URSELPJ_Daily_KPI_9Outlets_${dateKey}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
