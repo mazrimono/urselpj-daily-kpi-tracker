@@ -7,6 +7,9 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BarChart3,
+  Download,
+  Eye,
+  X,
 } from 'lucide-react';
 import {
   OUTLETS,
@@ -19,6 +22,10 @@ import {
   type MainKpiKey,
 } from '../types/kpi';
 import { formatDisplayDate } from '../lib/dateUtils';
+import {
+  downloadRegionalComparisonPng,
+  renderRegionalComparisonPngDataUrl,
+} from '../lib/comparisonPng';
 
 interface RegionalPerformanceAnalyticsProps {
   dateKey: string;
@@ -77,6 +84,15 @@ export const RegionalPerformanceAnalytics: React.FC<RegionalPerformanceAnalytics
   onJumpToOutlet,
 }) => {
   const [rankMode, setRankMode] = useState<RankMode>('actual');
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  const pngOpts = {
+    dateKey,
+    yesterdayDateKey,
+    recordsByOutlet,
+    yesterdayRecordsByOutlet,
+    rankMode,
+  };
 
   const todayAgg = aggregateRegionalRecords(dateKey, recordsByOutlet);
   const yestAgg = aggregateRegionalRecords(yesterdayDateKey, yesterdayRecordsByOutlet);
@@ -337,31 +353,53 @@ export const RegionalPerformanceAnalytics: React.FC<RegionalPerformanceAnalytics
           </div>
         </div>
 
-        {/* Ranking Mode Toggle */}
-        <div className="inline-flex items-center bg-white/10 rounded-xl p-1 border border-white/15 self-start sm:self-auto">
+        {/* Ranking Mode Toggle + PNG Export Buttons */}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <div className="inline-flex items-center bg-white/10 rounded-xl p-1 border border-white/15">
+            <button
+              type="button"
+              id="btn-rank-actual"
+              onClick={() => setRankMode('actual')}
+              className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                rankMode === 'actual'
+                  ? 'bg-[#FF6B00] text-white shadow-xs'
+                  : 'text-blue-200 hover:text-white'
+              }`}
+            >
+              Rank by Actual
+            </button>
+            <button
+              type="button"
+              id="btn-rank-achievement"
+              onClick={() => setRankMode('achievement')}
+              className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                rankMode === 'achievement'
+                  ? 'bg-[#0052CC] text-white shadow-xs'
+                  : 'text-blue-200 hover:text-white'
+              }`}
+            >
+              Rank by Ach %
+            </button>
+          </div>
+
           <button
             type="button"
-            id="btn-rank-actual"
-            onClick={() => setRankMode('actual')}
-            className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-              rankMode === 'actual'
-                ? 'bg-[#FF6B00] text-white shadow-xs'
-                : 'text-blue-200 hover:text-white'
-            }`}
+            onClick={() => setPreviewUrl(renderRegionalComparisonPngDataUrl(pngOpts))}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-white/10 hover:bg-white/20 text-white border border-white/15 transition-colors cursor-pointer"
+            title="Preview Performance Comparison PNG"
           >
-            Rank by Actual
+            <Eye className="w-3.5 h-3.5" />
+            Preview
           </button>
+
           <button
             type="button"
-            id="btn-rank-achievement"
-            onClick={() => setRankMode('achievement')}
-            className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-              rankMode === 'achievement'
-                ? 'bg-[#0052CC] text-white shadow-xs'
-                : 'text-blue-200 hover:text-white'
-            }`}
+            id="btn-download-regional-comparison-png"
+            onClick={() => downloadRegionalComparisonPng(pngOpts)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs transition-colors cursor-pointer"
           >
-            Rank by Ach %
+            <Download className="w-3.5 h-3.5" />
+            Download PNG
           </button>
         </div>
       </div>
@@ -537,6 +575,49 @@ export const RegionalPerformanceAnalytics: React.FC<RegionalPerformanceAnalytics
           </tbody>
         </table>
       </div>
+
+      {/* High-Res Comparison PNG Preview Modal */}
+      {previewUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPreviewUrl(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full overflow-hidden animate-pop-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#0B1F3A] text-white px-5 py-3.5 flex items-center justify-between">
+              <span className="text-sm font-bold">
+                URSELPJ Regional Performance Comparison PNG Preview
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadRegionalComparisonPng(pngOpts)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#FF6B00] hover:bg-[#E05A00] text-white cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download PNG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewUrl(null)}
+                  className="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="p-4 bg-slate-100 max-h-[82vh] overflow-auto flex justify-center">
+              <img
+                src={previewUrl}
+                alt="URSELPJ Regional Performance Comparison PNG"
+                className="max-w-full h-auto rounded-md shadow-md border border-slate-300"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

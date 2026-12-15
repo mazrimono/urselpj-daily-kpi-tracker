@@ -923,6 +923,7 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
 
       {/* Yesterday vs Today Outlet Performance Comparison & Highest/Lowest KPI Elements */}
       <OutletPerformanceAnalytics
+        outletId={outlet.id}
         outletName={outlet.name}
         dateKey={dateKey}
         yesterdayDateKey={yesterdayDateKey}
