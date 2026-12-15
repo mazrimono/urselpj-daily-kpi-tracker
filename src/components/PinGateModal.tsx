@@ -15,18 +15,15 @@ export const PinGateModal: React.FC<PinGateModalProps> = ({ onAuthenticated }) =
   const attemptLogin = (candidatePin: string, scope: string) => {
     if (candidatePin.length !== 4) return;
 
-    // Master PIN works from any scope or regional_admin scope
-    if (candidatePin === REGIONAL_MASTER_PIN) {
-      const targetOutlet = scope === 'regional_admin' ? 'kajang' : scope;
-      onAuthenticated({
-        role: 'regional_admin',
-        outletId: targetOutlet,
-        pin: candidatePin,
-      });
-      return;
-    }
-
     if (scope === 'regional_admin') {
+      if (candidatePin === REGIONAL_MASTER_PIN) {
+        onAuthenticated({
+          role: 'regional_admin',
+          outletId: 'kajang',
+          pin: candidatePin,
+        });
+        return;
+      }
       setError('Invalid Regional Master PIN. Please enter the 4-digit State Head PIN.');
       setPin('');
       return;
@@ -39,6 +36,14 @@ export const PinGateModal: React.FC<PinGateModalProps> = ({ onAuthenticated }) =
         outletId: outlet.id,
         pin: candidatePin,
       });
+      return;
+    }
+
+    if (candidatePin === REGIONAL_MASTER_PIN) {
+      setError(
+        `Master PIN cannot be used here. Select "Regional Admin / State Head" in the dropdown, or enter the PIN for ${outlet?.name ?? 'this outlet'}.`
+      );
+      setPin('');
       return;
     }
 
