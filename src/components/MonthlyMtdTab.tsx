@@ -857,8 +857,7 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
           <table className="w-full min-w-[640px] border-collapse">
             <thead>
               <tr className="bg-slate-100 text-slate-600 text-[11px] font-extrabold uppercase tracking-wider border-b border-slate-200">
-                <th className="py-2.5 px-3 text-left">Date</th>
-                <th className="py-2.5 px-2.5 text-center">Day</th>
+                <th className="py-2.5 px-3 text-left">Date &amp; Day</th>
                 <th className="py-2.5 px-2.5 text-center">Target</th>
                 <th className="py-2.5 px-2.5 text-center">Actual</th>
                 <th className="py-2.5 px-2.5 text-center">Ach %</th>
@@ -870,7 +869,7 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
             <tbody className="divide-y divide-slate-100">
               {visibleDailyRows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-xs text-slate-400">
+                  <td colSpan={7} className="py-8 text-center text-xs text-slate-400">
                     No sales records found for {rangeLabel}.
                   </td>
                 </tr>
@@ -878,6 +877,8 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
                 visibleDailyRows.map((row) => {
                   const badge = getAchievementBadgeStyle(row.totals.totalAchievement);
                   const isToday = row.dateKey === getTodayDateKey();
+                  const weekday = formatShortWeekday(row.dateKey);
+                  const isWeekend = weekday === 'Sat' || weekday === 'Sun';
                   return (
                     <tr
                       key={row.dateKey}
@@ -888,16 +889,26 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
                         !row.totals.hasData ? 'opacity-55' : ''
                       } ${isToday ? 'bg-blue-50/30' : ''}`}
                     >
-                      <td className="py-2 px-3 font-mono text-xs font-bold text-[#0B1F3A] tabular-nums">
-                        {formatDisplayDate(row.dateKey)}
-                        {isToday && (
-                          <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#FF6B00] text-white text-[9px] font-sans font-extrabold uppercase">
-                            Today
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        <div className="inline-flex items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-[#0B1F3A] tabular-nums">
+                            {formatDisplayDate(row.dateKey)}
                           </span>
-                        )}
-                      </td>
-                      <td className="py-2 px-2.5 text-center text-xs font-semibold text-slate-500">
-                        {formatShortWeekday(row.dateKey)}
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                              isWeekend
+                                ? 'bg-orange-100 text-[#E05A00]'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {weekday}
+                          </span>
+                          {isToday && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#FF6B00] text-white text-[9px] font-sans font-extrabold uppercase">
+                              Today
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-2 px-2.5 text-center font-mono text-xs font-bold text-slate-700 tabular-nums">
                         {row.totals.totalTarget}
@@ -943,7 +954,7 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
             </tbody>
             <tfoot>
               <tr className="bg-slate-100 border-t-2 border-[#0B1F3A] font-extrabold text-[#0B1F3A]">
-                <td colSpan={2} className="py-3 px-3 text-xs sm:text-sm">
+                <td className="py-3 px-3 text-xs sm:text-sm">
                   MTD TOTAL ({rangeLabel})
                 </td>
                 <td className="py-3 px-2.5 text-center font-mono text-sm tabular-nums">

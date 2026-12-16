@@ -9,7 +9,7 @@ import {
   getSimContractBadgeStyle,
   type OutletDayRecord,
 } from '../types/kpi';
-import { formatDisplayDate, formatTimestampReadable } from './dateUtils';
+import { formatDisplayDate, formatShortWeekday, formatTimestampReadable } from './dateUtils';
 
 export interface ReportCardOptions {
   titleLabel: string; // e.g., "Outlet Name: Unifi Store KAJANG" or "URSELPJ Regional Master (9 Outlets)"
@@ -612,6 +612,7 @@ export function exportMonthlyMtdCsv(params: {
 
   const headers = [
     'Date',
+    'Day',
     'Scope',
     'Status',
     ...KPI_DEFINITIONS.flatMap((d) => [`${d.label} Target`, `${d.label} Actual`, `${d.label} Ach %`]),
@@ -625,10 +626,17 @@ export function exportMonthlyMtdCsv(params: {
     'Sales Conversion %',
   ];
 
-  const buildRow = (dateLabel: string, scope: string, status: string, rec: OutletDayRecord) => {
+  const buildRow = (
+    dateLabel: string,
+    dayLabel: string,
+    scope: string,
+    status: string,
+    rec: OutletDayRecord
+  ) => {
     const t = calcRecordTotals(rec);
     return [
       dateLabel,
+      dayLabel,
       scope,
       status,
       ...MAIN_KPI_KEYS.flatMap((key) => {
@@ -649,10 +657,20 @@ export function exportMonthlyMtdCsv(params: {
   const rows: string[] = [headers.map(escapeCsv).join(',')];
 
   for (const d of dailyRows) {
-    rows.push(buildRow(formatDisplayDate(d.dateKey), scopeTitle, d.statusLabel, d.record).join(','));
+    rows.push(
+      buildRow(
+        formatDisplayDate(d.dateKey),
+        formatShortWeekday(d.dateKey),
+        scopeTitle,
+        d.statusLabel,
+        d.record
+      ).join(',')
+    );
   }
 
-  rows.push(buildRow(`MTD TOTAL (${monthKey})`, scopeTitle, 'CONSOLIDATED', mtdRecord).join(','));
+  rows.push(
+    buildRow(`MTD TOTAL (${monthKey})`, 'ALL', scopeTitle, 'CONSOLIDATED', mtdRecord).join(',')
+  );
 
   if (outletBreakdown && outletBreakdown.length > 0) {
     rows.push('');
