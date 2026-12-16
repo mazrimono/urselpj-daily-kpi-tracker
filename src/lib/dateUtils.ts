@@ -53,3 +53,42 @@ export function formatTimestampReadable(iso: string | null): string {
     return iso;
   }
 }
+
+export function getMonthKeyFromDate(dateKey: string): string {
+  return dateKey.slice(0, 7); // YYYY-MM
+}
+
+export function getDaysInMonth(monthKey: string): number {
+  const [y, m] = monthKey.split('-').map(Number);
+  if (!y || !m) return 31;
+  return new Date(y, m, 0).getDate();
+}
+
+export function getMonthDateKeys(monthKey: string): string[] {
+  const days = getDaysInMonth(monthKey);
+  const keys: string[] = [];
+  for (let d = 1; d <= days; d++) {
+    keys.push(`${monthKey}-${String(d).padStart(2, '0')}`);
+  }
+  return keys;
+}
+
+export function shiftMonthKey(monthKey: string, deltaMonths: number): string {
+  const [y, m] = monthKey.split('-').map(Number);
+  const dt = new Date(y || 2026, (m || 1) - 1 + deltaMonths, 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function formatMonthLabel(monthKey: string): string {
+  const [y, m] = monthKey.split('-').map(Number);
+  if (!y || !m) return monthKey;
+  const dt = new Date(y, m - 1, 1);
+  return dt.toLocaleDateString('en-MY', { month: 'long', year: 'numeric' });
+}
+
+export function formatShortWeekday(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString('en-MY', { weekday: 'short' });
+}

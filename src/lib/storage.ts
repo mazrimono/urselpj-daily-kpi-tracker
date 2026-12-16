@@ -644,3 +644,79 @@ export async function fetchOutletRecordOnce(
   const raw = store[docId(dateKey, outletId)];
   return raw ? normalizeRecord(raw, outletId, dateKey) : null;
 }
+
+/**
+ * Real-time onSnapshot listener for an entire month (Day 1 to Day 28/29/30/31).
+ * Uses a single-field range query on `dateKey` so no custom Firestore composite index is required.
+ * Returns a nested map: recordsByDate[dateKey][outletId].
+ */
+export function subscribeMonthRecords(
+  monthKey: string,
+  daysInMonth: number,
+  onChange: (
+    recordsByDate: Record<string, Record<string, OutletDayRecord>>,
+    mode: 'firebase' | 'local'
+  ) => void,
+  onError?: (err: string) => void
+): Unsubscribe {
+  const startKey = `${monthKey}-01`;
+  const endKey = `${monthKey}-${String(daysInMonth).padStart(2, '0')}`;
+  const db = getFirestoreInstance();
+
+  if (db) {
+    const q = query(
+      collection(db, COLLECTION_NAME),
+      where('dateKey', '>=', startKey),
+      where('dateKey', '<=', endKey)
+    );
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const result: Record<string, Record<string, OutletDayRecord>> = {};
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as Partial<OutletDayRecord>;
+          const dKey = data.dateKey || docSnap.id.slice(0, 10);
+          const oId = data.outletId || docSnap.id.slice(11);
+          if (!dKey || !oId) return;
+          if (!result[dKey]) result[dKey] = {};
+          result[dKey][oId] = normalizeRecord(data, oId, dKey);
+        });
+        onChange(result, 'firebase');
+      },
+      (err) => {
+        console.error('Firestore monthly onSnapshot error:', err);
+        onError?.(err.message || 'Failed to subscribe to monthly Firestore records.');
+      }
+    );
+  }
+
+  // Local Live Sync fallback
+  ensureDemoSeedData();
+  getChannel();
+
+  const emit = () => {
+    const store = readLocalStore();
+    const result: Record<string, Record<string, OutletDayRecord>> = {};
+    Object.values(store).forEach((raw) => {
+      if (!raw?.dateKey || !raw?.outletId) return;
+      if (raw.dateKey >= startKey && raw.dateKey <= endKey) {
+        if (!result[raw.dateKey]) result[raw.dateKey] = {};
+        result[raw.dateKey][raw.outletId] = normalizeRecord(raw, raw.outletId, raw.dateKey);
+      }
+    });
+    onChange(result, 'local');
+  };
+
+  localListeners.add(emit);
+  const storageHandler = (e: StorageEvent) => {
+    if (e.key === LOCAL_STORAGE_KEY) emit();
+  };
+  window.addEventListener('storage', storageHandler);
+
+  emit();
+
+  return () => {
+    localListeners.delete(emit);
+    window.removeEventListener('storage', storageHandler);
+  };
+}

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import {
   ClipboardList,
   LayoutGrid,
+  CalendarRange,
   Cloud,
   CloudOff,
   LogOut,
@@ -25,6 +26,7 @@ import {
 import { PinGateModal } from './components/PinGateModal';
 import { OutletTrackerTab } from './components/OutletTrackerTab';
 import { RegionalDashboardTab } from './components/RegionalDashboardTab';
+import { MonthlyMtdTab } from './components/MonthlyMtdTab';
 import { FirebaseConfigModal } from './components/FirebaseConfigModal';
 import { PinReferenceModal } from './components/PinReferenceModal';
 
@@ -40,7 +42,7 @@ export default function App() {
     }
   });
 
-  const [activeTab, setActiveTab] = useState<'tracker' | 'regional'>('tracker');
+  const [activeTab, setActiveTab] = useState<'tracker' | 'regional' | 'monthly'>('tracker');
   const [selectedOutletId, setSelectedOutletId] = useState<string>(
     () => session?.outletId || 'kajang'
   );
@@ -278,13 +280,14 @@ export default function App() {
 
         {/* Navigation Bar (Regional Master tab shown to Regional Admin / State Head 5445 only) */}
         <div className="bg-[#132F56] border-t border-white/10">
-          <div className="max-w-6xl mx-auto px-3 sm:px-6 flex gap-1.5 py-2">
+          <div className="max-w-6xl mx-auto px-3 sm:px-6 flex flex-wrap gap-1.5 py-2">
             <button
               type="button"
               id="tab-outlet-tracker"
               onClick={() => setActiveTab('tracker')}
               className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
-                activeTab === 'tracker' || session.role !== 'regional_admin'
+                activeTab === 'tracker' ||
+                (activeTab === 'regional' && session.role !== 'regional_admin')
                   ? 'bg-[#0052CC] text-white shadow-sm'
                   : 'text-blue-200 hover:text-white hover:bg-white/10'
               }`}
@@ -308,13 +311,46 @@ export default function App() {
                 <span>URSELPJ Regional Master (9 Outlets)</span>
               </button>
             )}
+
+            <button
+              type="button"
+              id="tab-monthly-mtd"
+              onClick={() => setActiveTab('monthly')}
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
+                activeTab === 'monthly'
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'text-blue-200 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <CalendarRange className="w-4 h-4" />
+              <span>Monthly MTD Report</span>
+            </button>
           </div>
         </div>
       </header>
 
       {/* Main Content Container */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 pt-4">
-        {session.role === 'regional_admin' && activeTab === 'regional' ? (
+        {activeTab === 'monthly' ? (
+          <MonthlyMtdTab
+            session={session}
+            initialDateKey={dateKey}
+            selectedOutletId={selectedOutletId}
+            syncVersion={syncVersion}
+            onJumpToDate={(targetDate, targetOutletId) => {
+              setDateKey(targetDate);
+              if (targetOutletId) {
+                setSelectedOutletId(targetOutletId);
+                setActiveTab('tracker');
+              } else if (session.role === 'regional_admin') {
+                setActiveTab('regional');
+              } else {
+                setActiveTab('tracker');
+              }
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        ) : session.role === 'regional_admin' && activeTab === 'regional' ? (
           <RegionalDashboardTab
             session={session}
             dateKey={dateKey}

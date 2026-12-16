@@ -14,14 +14,15 @@ import { formatDisplayDate, formatTimestampReadable } from './dateUtils';
 export interface ReportCardOptions {
   titleLabel: string; // e.g., "Outlet Name: Unifi Store KAJANG" or "URSELPJ Regional Master (9 Outlets)"
   dateKey: string;
+  dateLabelOverride?: string; // e.g., "01/12 – 31/12/2026" for MTD reports
   record: OutletDayRecord;
   subtitleNote?: string;
 }
 
 export function renderOfficialReportCardDataUrl(opts: ReportCardOptions): string {
-  const { titleLabel, dateKey, record, subtitleNote } = opts;
+  const { titleLabel, dateKey, dateLabelOverride, record, subtitleNote } = opts;
   const totals = calcRecordTotals(record);
-  const displayDate = formatDisplayDate(dateKey);
+  const displayDate = dateLabelOverride || formatDisplayDate(dateKey);
 
   const scale = 2; // 2x high-resolution PNG
   const width = 760;
@@ -507,6 +508,192 @@ export function exportAllOutletsCsv(
     exportedCount === 1
       ? `URSELPJ_${singleOutletId}_${dateKey}.csv`
       : `URSELPJ_Daily_KPI_9Outlets_${dateKey}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export interface MtdOutletBreakdownItem {
+  outletName: string;
+  shortName: string;
+  totalActual: number;
+  totalTarget: number;
+  totalAchievement: number;
+  totalWalkIn: number;
+  salesConversion: number;
+  activeDays: number;
+}
+
+export function generateMtdWhatsAppReport(params: {
+  scopeTitle: string;
+  monthLabel: string;
+  rangeLabel: string;
+  activeDays: number;
+  totalRangeDays: number;
+  mtdRecord: OutletDayRecord;
+  outletBreakdown?: MtdOutletBreakdownItem[];
+}): string {
+  const { scopeTitle, monthLabel, rangeLabel, activeDays, totalRangeDays, mtdRecord, outletBreakdown } =
+    params;
+  const totals = calcRecordTotals(mtdRecord);
+  const totalEmoji = getAchievementBadgeStyle(totals.totalAchievement).emoji;
+
+  const rowLine = (label: string, actual: number, target: number) => {
+    const pct = calcAchievement(actual, target);
+    const emoji = getAchievementBadgeStyle(pct).emoji;
+    return `${emoji} ${label}: ${actual}/${target} (${pct}%)`;
+  };
+
+  const lines = [
+    `📅 *URSELPJ MONTHLY MTD KPI REPORT*`,
+    `🏢 *Scope:* ${scopeTitle}`,
+    `🗓️ *Period:* ${monthLabel} (${rangeLabel})`,
+    `📊 *Days with Data:* ${activeDays} / ${totalRangeDays} days`,
+    ``,
+    `━━━ *CONSUMER (MTD)* ━━━`,
+    rowLine('UF Consumer', mtdRecord.kpis.ufConsumer.actual, mtdRecord.kpis.ufConsumer.target),
+    `  ${rowLine('UF TV Pack (NI+Inbased)', mtdRecord.kpis.ufTvPack.actual, mtdRecord.kpis.ufTvPack.target)}`,
+    `  ${rowLine('UF OTT (NI+Inbased)', mtdRecord.kpis.ufOtt.actual, mtdRecord.kpis.ufOtt.target)}`,
+    rowLine('UM Consumer', mtdRecord.kpis.umConsumer.actual, mtdRecord.kpis.umConsumer.target),
+    `  ↳ UNI5G 39&69: ${mtdRecord.breakdown.uni5g3969} | SIM Contract (30%): ${mtdRecord.breakdown.simContract30} (${totals.simContractPct}%)`,
+    `  ${rowLine('EzOwn', mtdRecord.kpis.ezOwn.actual, mtdRecord.kpis.ezOwn.target)}`,
+    `  ${rowLine('Device Bundle', mtdRecord.kpis.deviceBundle.actual, mtdRecord.kpis.deviceBundle.target)}`,
+    ``,
+    `━━━ *SME (MTD)* ━━━`,
+    rowLine('UF SME', mtdRecord.kpis.ufSme.actual, mtdRecord.kpis.ufSme.target),
+    rowLine('Business Solution', mtdRecord.kpis.businessSolution.actual, mtdRecord.kpis.businessSolution.target),
+    rowLine('UM SME (SS+LS)', mtdRecord.kpis.umSme.actual, mtdRecord.kpis.umSme.target),
+    ``,
+    `━━━ *SMART DEVICES / SMART HOME (MTD)* ━━━`,
+    rowLine('Smart Home', mtdRecord.kpis.smartHome.actual, mtdRecord.kpis.smartHome.target),
+    rowLine('Smart Devices', mtdRecord.kpis.smartDevices.actual, mtdRecord.kpis.smartDevices.target),
+    ``,
+    `━━━━━━━━━━━━━━━━━━`,
+    `${totalEmoji} *MTD TOTAL SALES:* ${totals.totalActual} / ${totals.totalTarget} (*${totals.totalAchievement}%*)`,
+    `🚶 *MTD TOTAL WALK IN:* ${mtdRecord.totalWalkIn}`,
+    `🎯 *MTD SALES CONVERSION:* ${totals.salesConversion}%`,
+  ];
+
+  if (outletBreakdown && outletBreakdown.length > 0) {
+    lines.push(``, `━━━ *9-OUTLET MTD RANKING* ━━━`);
+    outletBreakdown.forEach((o, idx) => {
+      const e = getAchievementBadgeStyle(o.totalAchievement).emoji;
+      lines.push(
+        `${idx + 1}. ${e} ${o.shortName}: ${o.totalActual}/${o.totalTarget} (${o.totalAchievement}%) | Conv: ${o.salesConversion}%`
+      );
+    });
+  }
+
+  return lines.join('\n');
+}
+
+export function exportMonthlyMtdCsv(params: {
+  scopeSlug: string;
+  scopeTitle: string;
+  monthKey: string;
+  dailyRows: Array<{
+    dateKey: string;
+    record: OutletDayRecord;
+    statusLabel: string;
+  }>;
+  mtdRecord: OutletDayRecord;
+  outletBreakdown?: MtdOutletBreakdownItem[];
+}): void {
+  const { scopeSlug, scopeTitle, monthKey, dailyRows, mtdRecord, outletBreakdown } = params;
+
+  const escapeCsv = (val: string | number) => {
+    const str = String(val);
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const headers = [
+    'Date',
+    'Scope',
+    'Status',
+    ...KPI_DEFINITIONS.flatMap((d) => [`${d.label} Target`, `${d.label} Actual`, `${d.label} Ach %`]),
+    'UNI5G 39 & 69 (Breakdown)',
+    'SIM Contract 30% (Breakdown)',
+    'SIM Contract %',
+    'Total Sales Target',
+    'Total Sales Actual',
+    'Total Sales Ach %',
+    'Total Walk In',
+    'Sales Conversion %',
+  ];
+
+  const buildRow = (dateLabel: string, scope: string, status: string, rec: OutletDayRecord) => {
+    const t = calcRecordTotals(rec);
+    return [
+      dateLabel,
+      scope,
+      status,
+      ...MAIN_KPI_KEYS.flatMap((key) => {
+        const k = rec.kpis[key];
+        return [k.target, k.actual, `${calcAchievement(k.actual, k.target)}%`];
+      }),
+      rec.breakdown.uni5g3969,
+      rec.breakdown.simContract30,
+      `${t.simContractPct}%`,
+      t.totalTarget,
+      t.totalActual,
+      `${t.totalAchievement}%`,
+      rec.totalWalkIn,
+      `${t.salesConversion}%`,
+    ].map(escapeCsv);
+  };
+
+  const rows: string[] = [headers.map(escapeCsv).join(',')];
+
+  for (const d of dailyRows) {
+    rows.push(buildRow(formatDisplayDate(d.dateKey), scopeTitle, d.statusLabel, d.record).join(','));
+  }
+
+  rows.push(buildRow(`MTD TOTAL (${monthKey})`, scopeTitle, 'CONSOLIDATED', mtdRecord).join(','));
+
+  if (outletBreakdown && outletBreakdown.length > 0) {
+    rows.push('');
+    rows.push(
+      [
+        'Rank',
+        'Outlet Name',
+        'Active Days',
+        'MTD Target',
+        'MTD Actual',
+        'MTD Ach %',
+        'MTD Walk In',
+        'MTD Conversion %',
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+    outletBreakdown.forEach((o, idx) => {
+      rows.push(
+        [
+          idx + 1,
+          o.outletName,
+          o.activeDays,
+          o.totalTarget,
+          o.totalActual,
+          `${o.totalAchievement}%`,
+          o.totalWalkIn,
+          `${o.salesConversion}%`,
+        ]
+          .map(escapeCsv)
+          .join(',')
+      );
+    });
+  }
+
+  const bom = '\uFEFF';
+  const blob = new Blob([bom + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `URSELPJ_MTD_${scopeSlug}_${monthKey}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
