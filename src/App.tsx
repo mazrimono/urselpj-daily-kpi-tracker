@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense, useCallback } from 'react';
 import {
   ClipboardList,
   LayoutGrid,
@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Store,
   KeyRound,
+  Loader2,
 } from 'lucide-react';
 import {
   OUTLETS,
@@ -20,17 +21,37 @@ import { getTodayDateKey, getYesterdayDateKey } from './lib/dateUtils';
 import {
   subscribeDateRecords,
   subscribeOutletRecord,
+  fetchDateRecordsOnce,
+  fetchOutletRecordOnce,
   saveOutletRecord,
   type SaveRecordResult,
 } from './lib/storage';
 import { PinGateModal } from './components/PinGateModal';
-import { OutletTrackerTab } from './components/OutletTrackerTab';
-import { RegionalDashboardTab } from './components/RegionalDashboardTab';
-import { MonthlyMtdTab } from './components/MonthlyMtdTab';
-import { FirebaseConfigModal } from './components/FirebaseConfigModal';
-import { PinReferenceModal } from './components/PinReferenceModal';
+
+const OutletTrackerTab = lazy(() =>
+  import('./components/OutletTrackerTab').then((m) => ({ default: m.OutletTrackerTab }))
+);
+const RegionalDashboardTab = lazy(() =>
+  import('./components/RegionalDashboardTab').then((m) => ({ default: m.RegionalDashboardTab }))
+);
+const MonthlyMtdTab = lazy(() =>
+  import('./components/MonthlyMtdTab').then((m) => ({ default: m.MonthlyMtdTab }))
+);
+const FirebaseConfigModal = lazy(() =>
+  import('./components/FirebaseConfigModal').then((m) => ({ default: m.FirebaseConfigModal }))
+);
+const PinReferenceModal = lazy(() =>
+  import('./components/PinReferenceModal').then((m) => ({ default: m.PinReferenceModal }))
+);
 
 const SESSION_KEY = 'urselpj_auth_session_v1';
+
+const TabLoader = () => (
+  <div className="py-16 flex flex-col items-center justify-center gap-2.5 text-slate-500">
+    <Loader2 className="w-6 h-6 animate-spin text-[#0052CC]" />
+    <span className="text-xs font-bold">Loading dashboard...</span>
+  </div>
+);
 
 export default function App() {
   const [session, setSession] = useState<AuthSession | null>(() => {
@@ -42,18 +63,22 @@ export default function App() {
     }
   });
 
-  const [activeTab, setActiveTab] = useState<'tracker' | 'regional' | 'monthly'>('tracker');
+  const [activeTab, setActiveTab] = useState<'tracker' | 'regional' | 'monthly'>(() =>
+    session?.role === 'regional_admin' ? 'regional' : 'tracker'
+  );
   const [selectedOutletId, setSelectedOutletId] = useState<string>(
     () => session?.outletId || 'kajang'
   );
   const [dateKey, setDateKey] = useState<string>(() => getTodayDateKey());
   const yesterdayDateKey = getYesterdayDateKey(dateKey);
+
   const [recordsByOutlet, setRecordsByOutlet] = useState<Record<string, OutletDayRecord>>({});
   const [yesterdayRecordsByOutlet, setYesterdayRecordsByOutlet] = useState<
     Record<string, OutletDayRecord>
   >({});
   const [activeOutletRecord, setActiveOutletRecord] = useState<OutletDayRecord | null>(null);
   const [yesterdayOutletRecord, setYesterdayOutletRecord] = useState<OutletDayRecord | null>(null);
+
   const [syncMode, setSyncMode] = useState<'firebase' | 'local'>('local');
   const [syncVersion, setSyncVersion] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
@@ -62,10 +87,40 @@ export default function App() {
   const [fbModalOpen, setFbModalOpen] = useState(false);
   const [pinRefModalOpen, setPinRefModalOpen] = useState(false);
 
-  // 1. Real-time onSnapshot listener for all 9 outlets on selected date (Regional Admin / State Head only)
+  // Debounce refs for smooth rapid +1/-1 tapping without spamming Firestore
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingRecordRef = useRef<OutletDayRecord | null>(null);
+
+  const flushPendingSave = useCallback(async () => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const rec = pendingRecordRef.current;
+    if (!rec) return;
+    pendingRecordRef.current = null;
+    setIsSaving(true);
+    const result = await saveOutletRecord(rec);
+    setIsSaving(false);
+    if (result.ok) {
+      setLastSyncedAt(result.syncedAt);
+    } else {
+      setSyncError(result.error || 'Failed to save changes to Firestore.');
+    }
+  }, []);
+
+  // Flush any pending debounced write before switching outlet, date, or tab
   useEffect(() => {
-    if (session?.role !== 'regional_admin') {
-      setRecordsByOutlet({});
+    return () => {
+      if (pendingRecordRef.current) {
+        void flushPendingSave();
+      }
+    };
+  }, [dateKey, selectedOutletId, activeTab, flushPendingSave]);
+
+  // 1. Regional Master live listener — ONLY active when Regional Admin is viewing the Regional tab
+  useEffect(() => {
+    if (!session || session.role !== 'regional_admin' || activeTab !== 'regional') {
       return;
     }
     const unsub = subscribeDateRecords(
@@ -80,47 +135,64 @@ export default function App() {
       }
     );
     return () => unsub();
-  }, [dateKey, syncVersion, session?.role]);
+  }, [dateKey, syncVersion, session, activeTab]);
 
-  // 1b. Real-time onSnapshot listener for yesterday's 9-outlet records (for Yesterday vs Today comparison)
+  // 1b. Yesterday's 9-outlet data — one-time fast fetch (no idle realtime socket)
   useEffect(() => {
-    if (session?.role !== 'regional_admin') {
-      setYesterdayRecordsByOutlet({});
+    if (!session || session.role !== 'regional_admin' || activeTab !== 'regional') {
       return;
     }
-    const unsub = subscribeDateRecords(yesterdayDateKey, (data) => {
-      setYesterdayRecordsByOutlet(data);
+    let cancelled = false;
+    void fetchDateRecordsOnce(yesterdayDateKey).then((data) => {
+      if (!cancelled) setYesterdayRecordsByOutlet(data);
     });
-    return () => unsub();
-  }, [yesterdayDateKey, syncVersion, session?.role]);
+    return () => {
+      cancelled = true;
+    };
+  }, [yesterdayDateKey, syncVersion, session, activeTab]);
 
-  // 2. Direct per-document onSnapshot listener keyed by YYYY-MM-DD_<outletId> (Outlet Live Tracker)
+  // 2. Single-outlet live listener — ONLY active when viewing the Outlet Live Tracker tab
   useEffect(() => {
+    if (!session || activeTab !== 'tracker') {
+      return;
+    }
     const unsub = subscribeOutletRecord(
       dateKey,
       selectedOutletId,
       (rec, mode) => {
+        // Ignore stale snapshot echo while user has newer unsaved local taps queued
+        if (
+          pendingRecordRef.current &&
+          pendingRecordRef.current.outletId === rec.outletId &&
+          pendingRecordRef.current.dateKey === rec.dateKey
+        ) {
+          return;
+        }
         setActiveOutletRecord(rec);
         setSyncMode(mode);
-        setRecordsByOutlet((prev) => ({
-          ...prev,
-          [rec.outletId]: rec,
-        }));
       },
       (err) => {
         setSyncError(`Outlet Firestore sync error: ${err}`);
       }
     );
     return () => unsub();
-  }, [dateKey, selectedOutletId, syncVersion]);
+  }, [dateKey, selectedOutletId, syncVersion, session, activeTab]);
 
-  // 2b. Direct per-document onSnapshot listener for yesterday's selected outlet record
+  // 2b. Yesterday's single-outlet data — one-time fast fetch (no idle realtime socket)
   useEffect(() => {
-    const unsub = subscribeOutletRecord(yesterdayDateKey, selectedOutletId, (rec) => {
-      setYesterdayOutletRecord(rec);
+    if (!session || activeTab !== 'tracker') {
+      return;
+    }
+    let cancelled = false;
+    void fetchOutletRecordOnce(selectedOutletId, yesterdayDateKey).then((rec) => {
+      if (!cancelled) {
+        setYesterdayOutletRecord(rec || createEmptyRecord(selectedOutletId, yesterdayDateKey));
+      }
     });
-    return () => unsub();
-  }, [yesterdayDateKey, selectedOutletId, syncVersion]);
+    return () => {
+      cancelled = true;
+    };
+  }, [yesterdayDateKey, selectedOutletId, syncVersion, session, activeTab]);
 
   const handleAuthenticated = (nextSession: AuthSession) => {
     setSession(nextSession);
@@ -130,6 +202,7 @@ export default function App() {
   };
 
   const handleSignOut = () => {
+    void flushPendingSave();
     setSession(null);
     sessionStorage.removeItem(SESSION_KEY);
   };
@@ -155,25 +228,42 @@ export default function App() {
 
   const activeOutlet = OUTLETS.find((o) => o.id === selectedOutletId) || OUTLETS[0];
 
-  const handleSaveRecord = async (nextRecord: OutletDayRecord): Promise<SaveRecordResult> => {
-    setIsSaving(true);
+  const handleSaveRecord = async (
+    nextRecord: OutletDayRecord,
+    immediate = false
+  ): Promise<SaveRecordResult> => {
     setSyncError(null);
-    // Optimistic update for snappy mobile tap feedback
+    // Instant optimistic UI update (60fps zero-lag tapping)
     setActiveOutletRecord(nextRecord);
-    setRecordsByOutlet((prev) => ({
-      ...prev,
-      [nextRecord.outletId]: nextRecord,
-    }));
 
-    const result = await saveOutletRecord(nextRecord);
-    setIsSaving(false);
-
-    if (result.ok) {
-      setLastSyncedAt(result.syncedAt);
-    } else {
-      setSyncError(result.error || 'Failed to save changes to Firestore.');
+    // For EOD Declare/Unlock or explicit Manual Sync, write immediately
+    if (immediate || nextRecord.eodStatus !== currentRecord.eodStatus) {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      pendingRecordRef.current = null;
+      setIsSaving(true);
+      const result = await saveOutletRecord(nextRecord);
+      setIsSaving(false);
+      if (result.ok) {
+        setLastSyncedAt(result.syncedAt);
+      } else {
+        setSyncError(result.error || 'Failed to save changes to Firestore.');
+      }
+      return result;
     }
-    return result;
+
+    // Debounce rapid +1/-1 taps & target edits into one clean Firestore write (350ms)
+    pendingRecordRef.current = nextRecord;
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(() => {
+      void flushPendingSave();
+    }, 350);
+
+    return { ok: true, mode: syncMode, syncedAt: new Date().toISOString() };
   };
 
   const handleJumpToOutlet = (outletId: string) => {
@@ -331,76 +421,86 @@ export default function App() {
 
       {/* Main Content Container */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 pt-4">
-        {activeTab === 'monthly' ? (
-          <MonthlyMtdTab
-            session={session}
-            initialDateKey={dateKey}
-            selectedOutletId={selectedOutletId}
-            syncVersion={syncVersion}
-            onJumpToDate={(targetDate, targetOutletId) => {
-              setDateKey(targetDate);
-              if (targetOutletId) {
-                setSelectedOutletId(targetOutletId);
-                setActiveTab('tracker');
-              } else if (session.role === 'regional_admin') {
-                setActiveTab('regional');
-              } else {
-                setActiveTab('tracker');
+        <Suspense fallback={<TabLoader />}>
+          {activeTab === 'monthly' ? (
+            <MonthlyMtdTab
+              session={session}
+              initialDateKey={dateKey}
+              selectedOutletId={selectedOutletId}
+              syncVersion={syncVersion}
+              onJumpToDate={(targetDate, targetOutletId) => {
+                setDateKey(targetDate);
+                if (targetOutletId) {
+                  setSelectedOutletId(targetOutletId);
+                  setActiveTab('tracker');
+                } else if (session.role === 'regional_admin') {
+                  setActiveTab('regional');
+                } else {
+                  setActiveTab('tracker');
+                }
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          ) : session.role === 'regional_admin' && activeTab === 'regional' ? (
+            <RegionalDashboardTab
+              session={session}
+              dateKey={dateKey}
+              yesterdayDateKey={yesterdayDateKey}
+              onChangeDate={setDateKey}
+              recordsByOutlet={recordsByOutlet}
+              yesterdayRecordsByOutlet={yesterdayRecordsByOutlet}
+              onJumpToOutlet={handleJumpToOutlet}
+            />
+          ) : (
+            <OutletTrackerTab
+              session={session}
+              selectedOutletId={selectedOutletId}
+              onSelectOutlet={setSelectedOutletId}
+              dateKey={dateKey}
+              yesterdayDateKey={yesterdayDateKey}
+              onChangeDate={setDateKey}
+              record={currentRecord}
+              yesterdayRecord={currentYesterdayRecord}
+              allRecordsByOutlet={
+                session.role === 'regional_admin'
+                  ? recordsByOutlet
+                  : { [selectedOutletId]: currentRecord }
               }
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-          />
-        ) : session.role === 'regional_admin' && activeTab === 'regional' ? (
-          <RegionalDashboardTab
-            session={session}
-            dateKey={dateKey}
-            yesterdayDateKey={yesterdayDateKey}
-            onChangeDate={setDateKey}
-            recordsByOutlet={recordsByOutlet}
-            yesterdayRecordsByOutlet={yesterdayRecordsByOutlet}
-            onJumpToOutlet={handleJumpToOutlet}
-          />
-        ) : (
-          <OutletTrackerTab
-            session={session}
-            selectedOutletId={selectedOutletId}
-            onSelectOutlet={setSelectedOutletId}
-            dateKey={dateKey}
-            yesterdayDateKey={yesterdayDateKey}
-            onChangeDate={setDateKey}
-            record={currentRecord}
-            yesterdayRecord={currentYesterdayRecord}
-            allRecordsByOutlet={
-              session.role === 'regional_admin'
-                ? recordsByOutlet
-                : { [selectedOutletId]: currentRecord }
-            }
-            syncMode={syncMode}
-            isSaving={isSaving}
-            lastSyncedAt={lastSyncedAt}
-            syncError={syncError}
-            onClearSyncError={() => setSyncError(null)}
-            onSaveRecord={handleSaveRecord}
-          />
-        )}
+              syncMode={syncMode}
+              isSaving={isSaving}
+              lastSyncedAt={lastSyncedAt}
+              syncError={syncError}
+              onClearSyncError={() => setSyncError(null)}
+              onSaveRecord={handleSaveRecord}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* Firebase Cloud Sync Configuration Modal */}
-      <FirebaseConfigModal
-        isOpen={fbModalOpen}
-        syncMode={syncMode}
-        onClose={() => setFbModalOpen(false)}
-        onConfigChanged={() => {
-          setSyncError(null);
-          setSyncVersion((v) => v + 1);
-        }}
-      />
+      {fbModalOpen && (
+        <Suspense fallback={null}>
+          <FirebaseConfigModal
+            isOpen={fbModalOpen}
+            syncMode={syncMode}
+            onClose={() => setFbModalOpen(false)}
+            onConfigChanged={() => {
+              setSyncError(null);
+              setSyncVersion((v) => v + 1);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Outlet PIN Reference & SOP Modal */}
-      <PinReferenceModal
-        isOpen={pinRefModalOpen}
-        onClose={() => setPinRefModalOpen(false)}
-      />
+      {pinRefModalOpen && (
+        <Suspense fallback={null}>
+          <PinReferenceModal
+            isOpen={pinRefModalOpen}
+            onClose={() => setPinRefModalOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

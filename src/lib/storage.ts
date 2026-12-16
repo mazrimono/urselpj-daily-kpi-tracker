@@ -1,6 +1,9 @@
 import { initializeApp, getApps, deleteApp, type FirebaseApp } from 'firebase/app';
 import {
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   collection,
   doc,
   query,
@@ -8,6 +11,7 @@ import {
   onSnapshot,
   setDoc,
   getDoc,
+  getDocs,
   type Firestore,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -105,7 +109,16 @@ export function getFirestoreInstance(): Firestore | null {
   try {
     const existing = getApps().find((a) => a.name === 'urselpj-app');
     activeApp = existing || initializeApp(cfg, 'urselpj-app');
-    activeDb = getFirestore(activeApp);
+    try {
+      activeDb = initializeFirestore(activeApp, {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      });
+    } catch {
+      // Fallback if Firestore was already initialized or IndexedDB is unavailable (e.g. private mode)
+      activeDb = getFirestore(activeApp);
+    }
     return activeDb;
   } catch (err) {
     console.error('Failed to initialize Firebase Firestore:', err);
@@ -643,6 +656,45 @@ export async function fetchOutletRecordOnce(
   const store = readLocalStore();
   const raw = store[docId(dateKey, outletId)];
   return raw ? normalizeRecord(raw, outletId, dateKey) : null;
+}
+
+/**
+ * One-time read for all 9 outlets on a historical date (e.g. yesterday),
+ * avoiding extra persistent realtime listeners when live streaming is unnecessary.
+ */
+export async function fetchDateRecordsOnce(
+  dateKey: string
+): Promise<Record<string, OutletDayRecord>> {
+  const result: Record<string, OutletDayRecord> = {};
+  for (const outlet of OUTLETS) {
+    result[outlet.id] = createEmptyRecord(outlet.id, dateKey);
+  }
+
+  const db = getFirestoreInstance();
+  if (db) {
+    try {
+      const q = query(collection(db, COLLECTION_NAME), where('dateKey', '==', dateKey));
+      const snapshot = await getDocs(q);
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as Partial<OutletDayRecord>;
+        const resolvedOutletId = data.outletId || docSnap.id.replace(`${dateKey}_`, '');
+        if (resolvedOutletId) {
+          result[resolvedOutletId] = normalizeRecord(data, resolvedOutletId, dateKey);
+        }
+      });
+    } catch (err) {
+      console.error('fetchDateRecordsOnce error:', err);
+    }
+    return result;
+  }
+
+  ensureDemoSeedData();
+  const store = readLocalStore();
+  for (const outlet of OUTLETS) {
+    const raw = store[docId(dateKey, outlet.id)];
+    if (raw) result[outlet.id] = normalizeRecord(raw, outlet.id, dateKey);
+  }
+  return result;
 }
 
 /**

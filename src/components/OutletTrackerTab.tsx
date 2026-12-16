@@ -60,7 +60,7 @@ interface OutletTrackerTabProps {
   lastSyncedAt: string | null;
   syncError: string | null;
   onClearSyncError: () => void;
-  onSaveRecord: (nextRecord: OutletDayRecord) => Promise<SaveRecordResult>;
+  onSaveRecord: (nextRecord: OutletDayRecord, immediate?: boolean) => Promise<SaveRecordResult>;
 }
 
 export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
@@ -96,8 +96,12 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
     setTimeout(() => setToast(null), type === 'err' ? 5000 : 3200);
   };
 
-  const persistRecord = async (nextRecord: OutletDayRecord, successMessage?: string) => {
-    const res = await onSaveRecord(nextRecord);
+  const persistRecord = async (
+    nextRecord: OutletDayRecord,
+    successMessage?: string,
+    immediate = false
+  ) => {
+    const res = await onSaveRecord(nextRecord, immediate);
     if (!res.ok) {
       showToast(`Sync failed: ${res.error || 'Unknown error'}`, 'err');
       return false;
@@ -195,7 +199,11 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
 
   const handleManualSync = async () => {
     const dest = syncMode === 'firebase' ? 'Cloud Firestore' : 'Local Live Sync';
-    await persistRecord(record, `Synced ${outlet.shortName} (${formatDisplayDate(dateKey)}) to ${dest}!`);
+    await persistRecord(
+      record,
+      `Synced ${outlet.shortName} (${formatDisplayDate(dateKey)}) to ${dest}!`,
+      true
+    );
   };
 
   const handleCopyYesterdayTarget = async () => {
@@ -241,7 +249,8 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
       };
       await persistRecord(
         nextRecord,
-        `Copied ${sumCopied} total daily targets from ${formatDisplayDate(yesterdayKey)}!`
+        `Copied ${sumCopied} total daily targets from ${formatDisplayDate(yesterdayKey)}!`,
+        true
       );
     } catch (err) {
       showToast(
@@ -268,7 +277,8 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
     const dest = syncMode === 'firebase' ? 'Cloud Firestore' : 'Local Live Sync';
     const ok = await persistRecord(
       nextRecord,
-      `End-of-Day sales declared & synced to ${dest}!`
+      `End-of-Day sales declared & synced to ${dest}!`,
+      true
     );
     if (ok) {
       setTargetEditMode(false);
@@ -288,7 +298,7 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
         ...record.auditTrail,
       ],
     };
-    await persistRecord(nextRecord, 'EOD unlocked & synced. You may now amend figures.');
+    await persistRecord(nextRecord, 'EOD unlocked & synced. You may now amend figures.', true);
   };
 
   const renderKpiRow = (key: MainKpiKey, label: string, indented = false) => {
