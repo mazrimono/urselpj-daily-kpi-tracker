@@ -149,13 +149,24 @@ export interface RegionalComparisonPngOptions {
   recordsByOutlet: Record<string, OutletDayRecord>;
   yesterdayRecordsByOutlet: Record<string, OutletDayRecord>;
   rankMode: ComparisonRankMode;
+  outletsSubset?: typeof OUTLETS;
+  titleOverride?: string;
+  slugOverride?: string;
 }
 
 export function renderRegionalComparisonPngDataUrl(opts: RegionalComparisonPngOptions): string {
-  const { dateKey, yesterdayDateKey, recordsByOutlet, yesterdayRecordsByOutlet, rankMode } = opts;
+  const {
+    dateKey,
+    yesterdayDateKey,
+    recordsByOutlet,
+    yesterdayRecordsByOutlet,
+    rankMode,
+    outletsSubset = OUTLETS,
+    titleOverride,
+  } = opts;
 
-  const todayAgg = aggregateRegionalRecords(dateKey, recordsByOutlet);
-  const yestAgg = aggregateRegionalRecords(yesterdayDateKey, yesterdayRecordsByOutlet);
+  const todayAgg = aggregateRegionalRecords(dateKey, recordsByOutlet, outletsSubset);
+  const yestAgg = aggregateRegionalRecords(yesterdayDateKey, yesterdayRecordsByOutlet, outletsSubset);
   const todayTotals = calcRecordTotals(todayAgg);
   const yestTotals = calcRecordTotals(yestAgg);
 
@@ -164,7 +175,7 @@ export function renderRegionalComparisonPngDataUrl(opts: RegionalComparisonPngOp
   const todayShort = todayDisplay.slice(0, 5);
   const yestShort = yestDisplay.slice(0, 5);
 
-  const outletMetrics = OUTLETS.map((outlet) => {
+  const outletMetrics = outletsSubset.map((outlet) => {
     const rec = recordsByOutlet[outlet.id];
     const totals = rec ? calcRecordTotals(rec) : null;
     return {
@@ -233,7 +244,11 @@ export function renderRegionalComparisonPngDataUrl(opts: RegionalComparisonPngOp
   ctx.font = `800 20px ${FONT_SANS}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('URSELPJ REGIONAL PERFORMANCE COMPARISON (9 OUTLETS)', 24, 28);
+  ctx.fillText(
+    titleOverride || `URSELPJ REGIONAL PERFORMANCE COMPARISON (${outletsSubset.length} OUTLETS)`,
+    24,
+    28
+  );
 
   ctx.fillStyle = '#93C5FD';
   ctx.font = `600 13px ${FONT_SANS}`;
@@ -647,7 +662,8 @@ export function renderRegionalComparisonPngDataUrl(opts: RegionalComparisonPngOp
 
 export function downloadRegionalComparisonPng(opts: RegionalComparisonPngOptions): void {
   const url = renderRegionalComparisonPngDataUrl(opts);
-  triggerPngDownload(url, `URSELPJ_Regional_Comparison_${opts.dateKey}.png`);
+  const slug = opts.slugOverride || 'Regional';
+  triggerPngDownload(url, `URSELPJ_${slug}_Comparison_${opts.dateKey}.png`);
 }
 
 // ============================================================================

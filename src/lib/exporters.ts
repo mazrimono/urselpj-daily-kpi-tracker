@@ -394,14 +394,17 @@ export function generateOutletWhatsAppReport(outletName: string, record: OutletD
 
 export function generateRegionalWhatsAppReport(
   dateKey: string,
-  recordsByOutlet: Record<string, OutletDayRecord>
+  recordsByOutlet: Record<string, OutletDayRecord>,
+  outletsSubset = OUTLETS,
+  titleOverride?: string
 ): string {
-  const agg = aggregateRegionalRecords(dateKey, recordsByOutlet);
+  const agg = aggregateRegionalRecords(dateKey, recordsByOutlet, outletsSubset);
   const aggTotals = calcRecordTotals(agg);
   const displayDate = formatDisplayDate(dateKey);
+  const title = titleOverride || `URSELPJ REGIONAL MASTER KPI REPORT (${outletsSubset.length} OUTLETS)`;
 
   let declaredCount = 0;
-  const outletLines = OUTLETS.map((outlet) => {
+  const outletLines = outletsSubset.map((outlet) => {
     const rec = recordsByOutlet[outlet.id];
     const t = rec ? calcRecordTotals(rec) : null;
     const isDeclared = rec?.eodStatus === 'declared';
@@ -415,9 +418,9 @@ export function generateRegionalWhatsAppReport(
   const totalEmoji = getAchievementBadgeStyle(aggTotals.totalAchievement).emoji;
 
   return [
-    `🏆 *URSELPJ REGIONAL MASTER KPI REPORT (9 OUTLETS)*`,
+    `🏆 *${title}*`,
     `📅 *Date:* ${displayDate}`,
-    `📋 *EOD Declared:* ${declaredCount} / ${OUTLETS.length} Outlets`,
+    `📋 *EOD Declared:* ${declaredCount} / ${outletsSubset.length} Outlets`,
     ``,
     `━━━ *REGIONAL SUMMARY* ━━━`,
     `${totalEmoji} *Total Sales:* ${aggTotals.totalActual} / ${aggTotals.totalTarget} (*${aggTotals.totalAchievement}%*)`,
@@ -480,8 +483,7 @@ export function exportAllOutletsCsv(
   };
 
   const rows: string[] = [headers.map(escapeCsv).join(',')];
-  let exportedCount = 0;
-  let singleOutletId = '';
+  const exportedOutlets: typeof OUTLETS = [];
 
   for (const outlet of OUTLETS) {
     const rec = recordsByOutlet[outlet.id];
@@ -490,13 +492,18 @@ export function exportAllOutletsCsv(
     const status =
       rec.eodStatus === 'declared' ? 'DECLARED' : t.hasData ? 'IN PROGRESS' : 'NO DATA';
     rows.push(buildRow(outlet.name, status, rec).join(','));
-    exportedCount++;
-    singleOutletId = outlet.id;
+    exportedOutlets.push(outlet);
   }
 
-  if (exportedCount > 1) {
-    const regionalAgg = aggregateRegionalRecords(dateKey, recordsByOutlet);
-    rows.push(buildRow('URSELPJ REGIONAL TOTAL (ALL 9 OUTLETS)', 'CONSOLIDATED', regionalAgg).join(','));
+  if (exportedOutlets.length > 1) {
+    const regionalAgg = aggregateRegionalRecords(dateKey, recordsByOutlet, exportedOutlets);
+    const totalLabel =
+      exportedOutlets.length === 7
+        ? 'UR SELANGOR TOTAL (7 OUTLETS)'
+        : exportedOutlets.length === 2
+          ? 'UR PETALING JAYA TOTAL (2 OUTLETS)'
+          : `URSELPJ REGIONAL TOTAL (${exportedOutlets.length} OUTLETS)`;
+    rows.push(buildRow(totalLabel, 'CONSOLIDATED', regionalAgg).join(','));
   }
 
   const bom = '\uFEFF';
@@ -505,9 +512,13 @@ export function exportAllOutletsCsv(
   const link = document.createElement('a');
   link.href = url;
   link.download =
-    exportedCount === 1
-      ? `URSELPJ_${singleOutletId}_${dateKey}.csv`
-      : `URSELPJ_Daily_KPI_9Outlets_${dateKey}.csv`;
+    exportedOutlets.length === 1
+      ? `URSELPJ_${exportedOutlets[0].id}_${dateKey}.csv`
+      : exportedOutlets.length === 7
+        ? `UR_SELANGOR_Daily_KPI_7Outlets_${dateKey}.csv`
+        : exportedOutlets.length === 2
+          ? `UR_PETALING_JAYA_Daily_KPI_2Outlets_${dateKey}.csv`
+          : `URSELPJ_Daily_KPI_${exportedOutlets.length}Outlets_${dateKey}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

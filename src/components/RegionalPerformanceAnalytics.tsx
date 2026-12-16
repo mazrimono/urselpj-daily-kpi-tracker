@@ -12,12 +12,14 @@ import {
   X,
 } from 'lucide-react';
 import {
-  OUTLETS,
   KPI_DEFINITIONS,
   aggregateRegionalRecords,
   calcAchievement,
   calcRecordTotals,
   getAchievementBadgeStyle,
+  getOutletsByZone,
+  getZoneMeta,
+  type RegionalZone,
   type OutletDayRecord,
   type MainKpiKey,
 } from '../types/kpi';
@@ -28,6 +30,7 @@ import {
 } from '../lib/comparisonPng';
 
 interface RegionalPerformanceAnalyticsProps {
+  zone?: RegionalZone;
   dateKey: string;
   yesterdayDateKey: string;
   recordsByOutlet: Record<string, OutletDayRecord>;
@@ -77,6 +80,7 @@ function formatOutletGroup(list: RankedOutlet[]): { primary: string; title: stri
 }
 
 export const RegionalPerformanceAnalytics: React.FC<RegionalPerformanceAnalyticsProps> = ({
+  zone = 'all',
   dateKey,
   yesterdayDateKey,
   recordsByOutlet,
@@ -86,24 +90,30 @@ export const RegionalPerformanceAnalytics: React.FC<RegionalPerformanceAnalytics
   const [rankMode, setRankMode] = useState<RankMode>('actual');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
+  const zoneOutlets = getOutletsByZone(zone);
+  const zoneMeta = getZoneMeta(zone);
+
   const pngOpts = {
     dateKey,
     yesterdayDateKey,
     recordsByOutlet,
     yesterdayRecordsByOutlet,
     rankMode,
+    outletsSubset: zoneOutlets,
+    titleOverride: `${zoneMeta.reportTitle.replace('REGIONAL MASTER', 'PERFORMANCE COMPARISON')}`,
+    slugOverride: zoneMeta.slug,
   };
 
-  const todayAgg = aggregateRegionalRecords(dateKey, recordsByOutlet);
-  const yestAgg = aggregateRegionalRecords(yesterdayDateKey, yesterdayRecordsByOutlet);
+  const todayAgg = aggregateRegionalRecords(dateKey, recordsByOutlet, zoneOutlets);
+  const yestAgg = aggregateRegionalRecords(yesterdayDateKey, yesterdayRecordsByOutlet, zoneOutlets);
   const todayTotals = calcRecordTotals(todayAgg);
   const yestTotals = calcRecordTotals(yestAgg);
 
   const todayShort = formatDisplayDate(dateKey).slice(0, 5);
   const yestShort = formatDisplayDate(yesterdayDateKey).slice(0, 5);
 
-  // Per-outlet calculated snapshots for Today
-  const outletMetrics = OUTLETS.map((outlet) => {
+  // Per-outlet calculated snapshots for Today (filtered to active zone)
+  const outletMetrics = zoneOutlets.map((outlet) => {
     const rec = recordsByOutlet[outlet.id];
     const totals = rec ? calcRecordTotals(rec) : null;
     return {
@@ -348,7 +358,7 @@ export const RegionalPerformanceAnalytics: React.FC<RegionalPerformanceAnalytics
               Performance Comparison &amp; Highest / Lowest by KPI Element
             </h3>
             <p className="text-[11px] text-blue-200">
-              Yesterday ({formatDisplayDate(yesterdayDateKey)}) vs Today ({formatDisplayDate(dateKey)}) across all 9 outlets
+              Yesterday ({formatDisplayDate(yesterdayDateKey)}) vs Today ({formatDisplayDate(dateKey)}) • {zoneMeta.label}
             </p>
           </div>
         </div>

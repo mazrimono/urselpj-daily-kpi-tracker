@@ -27,6 +27,7 @@ import {
   aggregateRegionalRecords,
   getAchievementBadgeStyle,
   getSimContractBadgeStyle,
+  getOutletsByZone,
   type AuthSession,
   type OutletDayRecord,
   type MainKpiKey,
@@ -111,7 +112,19 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
   }, [monthKey, daysInMonth, syncVersion]);
 
   const effectiveScope = isAdmin ? scope : session.outletId;
-  const isStateScope = isAdmin && effectiveScope === 'state-all';
+  const isMultiOutletScope =
+    isAdmin &&
+    (effectiveScope === 'state-all' ||
+      effectiveScope === 'zone-selangor' ||
+      effectiveScope === 'zone-petaling-jaya');
+  const isStateScope = isMultiOutletScope;
+
+  const groupOutlets = useMemo(() => {
+    if (effectiveScope === 'zone-selangor') return getOutletsByZone('selangor');
+    if (effectiveScope === 'zone-petaling-jaya') return getOutletsByZone('petaling-jaya');
+    return OUTLETS;
+  }, [effectiveScope]);
+
   const activeOutlet = OUTLETS.find((o) => o.id === effectiveScope) || OUTLETS[0];
 
   const allMonthDateKeys = useMemo(() => getMonthDateKeys(monthKey), [monthKey]);
@@ -125,7 +138,7 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
 
   // Build daily records & MTD cumulative total across the selected range
   const { dailyRows, mtdRecord, activeDays, outletBreakdown } = useMemo(() => {
-    const cumulative = createEmptyRecord(isStateScope ? 'state-all' : effectiveScope, monthKey);
+    const cumulative = createEmptyRecord(isStateScope ? effectiveScope : effectiveScope, monthKey);
     const rows: Array<{
       dateKey: string;
       record: OutletDayRecord;
@@ -136,13 +149,13 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
 
     let activeDayCount = 0;
 
-    // Per-outlet accumulators (used for State view 9-outlet MTD ranking)
+    // Per-outlet accumulators (used for State / Zone MTD ranking)
     const perOutletMap: Record<
       string,
       { rec: OutletDayRecord; activeDays: number }
     > = {};
     if (isStateScope) {
-      for (const o of OUTLETS) {
+      for (const o of groupOutlets) {
         perOutletMap[o.id] = { rec: createEmptyRecord(o.id, monthKey), activeDays: 0 };
       }
     }
@@ -154,8 +167,8 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
       let declaredOutlets = 0;
 
       if (isStateScope) {
-        dayRec = aggregateRegionalRecords(dKey, dayMap);
-        for (const o of OUTLETS) {
+        dayRec = aggregateRegionalRecords(dKey, dayMap, groupOutlets);
+        for (const o of groupOutlets) {
           const oRec = dayMap[o.id];
           if (!oRec) continue;
           const oTotals = calcRecordTotals(oRec);
@@ -174,7 +187,7 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
         const dayTotals = calcRecordTotals(dayRec);
         statusLabel =
           declaredOutlets > 0
-            ? `${declaredOutlets}/9 Declared`
+            ? `${declaredOutlets}/${groupOutlets.length} Declared`
             : dayTotals.hasData
               ? 'In Progress'
               : 'No Data';
@@ -211,7 +224,7 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
     }
 
     const breakdown: MtdOutletBreakdownItem[] | undefined = isStateScope
-      ? OUTLETS.map((o) => {
+      ? groupOutlets.map((o) => {
           const item = perOutletMap[o.id];
           const t = calcRecordTotals(item.rec);
           return {
@@ -233,7 +246,7 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
       activeDays: activeDayCount,
       outletBreakdown: breakdown,
     };
-  }, [rangeDateKeys, recordsByDate, isStateScope, effectiveScope, monthKey]);
+  }, [rangeDateKeys, recordsByDate, isStateScope, groupOutlets, effectiveScope, monthKey]);
 
   const mtdTotals = calcRecordTotals(mtdRecord);
   const totalAchBadge = getAchievementBadgeStyle(mtdTotals.totalAchievement);
@@ -245,11 +258,25 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
     rangeDateKeys[rangeDateKeys.length - 1] || `${monthKey}-${String(daysInMonth).padStart(2, '0')}`
   );
   const rangeLabel = `${startDateDisplay.slice(0, 5)} – ${endDateDisplay}`;
-  const scopeTitle = isStateScope ? 'URSELPJ STATE MTD (9 OUTLETS)' : `${activeOutlet.name} (MTD)`;
-  const scopeSlug = isStateScope ? 'state-9outlets' : activeOutlet.id;
+  const scopeTitle =
+    effectiveScope === 'zone-selangor'
+      ? 'UR SELANGOR MTD (7 OUTLETS)'
+      : effectiveScope === 'zone-petaling-jaya'
+        ? 'UR PETALING JAYA MTD (2 OUTLETS)'
+        : isStateScope
+          ? 'URSELPJ STATE MTD (9 OUTLETS)'
+          : `${activeOutlet.name} (MTD)`;
+  const scopeSlug =
+    effectiveScope === 'zone-selangor'
+      ? 'selangor-7outlets'
+      : effectiveScope === 'zone-petaling-jaya'
+        ? 'petaling-jaya-2outlets'
+        : isStateScope
+          ? 'state-9outlets'
+          : activeOutlet.id;
 
   const reportCardOptions = {
-    titleLabel: isStateScope ? 'URSELPJ STATE MTD (9 OUTLETS)' : `Outlet: ${activeOutlet.name} (MTD)`,
+    titleLabel: isStateScope ? scopeTitle : `Outlet: ${activeOutlet.name} (MTD)`,
     dateKey: `${monthKey}-${String(clampedFrom).padStart(2, '0')}_to_${String(clampedTo).padStart(2, '0')}`,
     dateLabelOverride: rangeLabel,
     record: mtdRecord,
@@ -364,13 +391,19 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
                 className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0052CC] disabled:bg-slate-100 disabled:text-slate-700 disabled:cursor-not-allowed"
               >
                 {isAdmin && (
-                  <option value="state-all">★ URSELPJ State (All 9 Outlets)</option>
+                  <optgroup label="Regional / Zone Consolidated">
+                    <option value="state-all">★ URSELPJ State (All 9 Outlets)</option>
+                    <option value="zone-selangor">★ UR SELANGOR (7 Outlets)</option>
+                    <option value="zone-petaling-jaya">★ UR PETALING JAYA (2 Outlets)</option>
+                  </optgroup>
                 )}
-                {OUTLETS.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
+                <optgroup label="Individual Outlets">
+                  {OUTLETS.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </div>
 
@@ -621,7 +654,7 @@ export const MonthlyMtdTab: React.FC<MonthlyMtdTabProps> = ({
             <div className="flex items-center gap-2">
               <Trophy className="w-4 h-4 text-[#FF6B00]" />
               <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider">
-                9-Outlet MTD Performance Ranking ({rangeLabel})
+                {groupOutlets.length}-Outlet MTD Performance Ranking ({rangeLabel})
               </h3>
             </div>
             <span className="text-[11px] text-blue-200 hidden sm:inline">

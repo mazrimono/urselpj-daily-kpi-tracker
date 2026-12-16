@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Calendar,
   ChevronLeft,
@@ -13,12 +13,14 @@ import {
   Store,
 } from 'lucide-react';
 import {
-  OUTLETS,
   aggregateRegionalRecords,
   calcAchievement,
   calcRecordTotals,
   getAchievementBadgeStyle,
   getSimContractBadgeStyle,
+  getOutletsByZone,
+  getZoneMeta,
+  type RegionalZone,
   type AuthSession,
   type OutletDayRecord,
   type MainKpiKey,
@@ -47,9 +49,19 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
   yesterdayRecordsByOutlet,
   onJumpToOutlet,
 }) => {
-  const agg = aggregateRegionalRecords(dateKey, recordsByOutlet);
+  const [activeZone, setActiveZone] = useState<RegionalZone>('all');
+
+  const zoneOutlets = getOutletsByZone(activeZone);
+  const zoneMeta = getZoneMeta(activeZone);
+
+  const zoneRecordsByOutlet: Record<string, OutletDayRecord> = {};
+  for (const o of zoneOutlets) {
+    if (recordsByOutlet[o.id]) zoneRecordsByOutlet[o.id] = recordsByOutlet[o.id];
+  }
+
+  const agg = aggregateRegionalRecords(dateKey, recordsByOutlet, zoneOutlets);
   const aggTotals = calcRecordTotals(agg);
-  const yestAgg = aggregateRegionalRecords(yesterdayDateKey, yesterdayRecordsByOutlet);
+  const yestAgg = aggregateRegionalRecords(yesterdayDateKey, yesterdayRecordsByOutlet, zoneOutlets);
   const yestTotals = calcRecordTotals(yestAgg);
   const totalAchBadge = getAchievementBadgeStyle(aggTotals.totalAchievement);
   const simBadge = getSimContractBadgeStyle(aggTotals.simContractPct);
@@ -81,7 +93,7 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
   let inProgressCount = 0;
   let noDataCount = 0;
 
-  const outletSummaries = OUTLETS.map((outlet) => {
+  const outletSummaries = zoneOutlets.map((outlet) => {
     const rec = recordsByOutlet[outlet.id];
     const totals = rec ? calcRecordTotals(rec) : null;
     const status: 'declared' | 'in_progress' | 'no_data' =
@@ -140,47 +152,92 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
 
   return (
     <div className="space-y-5 pb-10">
-      {/* Header Strip with Date Picker */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base sm:text-lg font-extrabold text-[#0B1F3A] tracking-tight">
-            URSELPJ Regional Master Dashboard
-          </h2>
-          <p className="text-xs text-slate-500">
-            Real-time consolidated KPI performance across all 9 Selangor &amp; Petaling Jaya outlets
-          </p>
+      {/* Header Strip with Date Picker & Zone Switcher (All URSELPJ / SELANGOR / PETALING JAYA) */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base sm:text-lg font-extrabold text-[#0B1F3A] tracking-tight">
+              {activeZone === 'selangor'
+                ? 'UR SELANGOR Regional Dashboard (7 Outlets)'
+                : activeZone === 'petaling-jaya'
+                  ? 'UR PETALING JAYA Regional Dashboard (2 Outlets)'
+                  : 'URSELPJ Regional Master Dashboard (9 Outlets)'}
+            </h2>
+            <p className="text-xs text-slate-500">
+              {activeZone === 'selangor'
+                ? 'Shah Alam, Setapak, Kepong, Bukit Raja, Kuala Selangor, Kuala Kubu Bharu & Banting'
+                : activeZone === 'petaling-jaya'
+                  ? 'Kajang & Damansara Utama'
+                  : 'Real-time consolidated KPI performance across all 9 Selangor & Petaling Jaya outlets'}
+            </p>
+          </div>
+
+          <div className="flex items-center bg-slate-50 border border-slate-300 rounded-xl overflow-hidden self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => onChangeDate(shiftDateKey(dateKey, -1))}
+              aria-label="Previous day"
+              className="px-2.5 py-2 hover:bg-slate-200/70 text-slate-600 cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <label className="relative flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer">
+              <Calendar className="w-4 h-4 text-[#FF6B00] shrink-0" />
+              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                {formatDisplayDate(dateKey)}
+              </span>
+              <input
+                type="date"
+                value={dateKey}
+                onChange={(e) => e.target.value && onChangeDate(e.target.value)}
+                className="absolute inset-0 opacity-0 cursor-pointer"
+                aria-label="Select date"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => onChangeDate(shiftDateKey(dateKey, 1))}
+              aria-label="Next day"
+              className="px-2.5 py-2 hover:bg-slate-200/70 text-slate-600 cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center bg-slate-50 border border-slate-300 rounded-xl overflow-hidden self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => onChangeDate(shiftDateKey(dateKey, -1))}
-            aria-label="Previous day"
-            className="px-2.5 py-2 hover:bg-slate-200/70 text-slate-600 cursor-pointer"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <label className="relative flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer">
-            <Calendar className="w-4 h-4 text-[#FF6B00] shrink-0" />
-            <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-              {formatDisplayDate(dateKey)}
-            </span>
-            <input
-              type="date"
-              value={dateKey}
-              onChange={(e) => e.target.value && onChangeDate(e.target.value)}
-              className="absolute inset-0 opacity-0 cursor-pointer"
-              aria-label="Select date"
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => onChangeDate(shiftDateKey(dateKey, 1))}
-            aria-label="Next day"
-            className="px-2.5 py-2 hover:bg-slate-200/70 text-slate-600 cursor-pointer"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
+        {/* 3-Way Regional Zone Filter Pills */}
+        <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-100">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">
+            Region View:
+          </span>
+          {(
+            [
+              { id: 'all', label: 'All URSELPJ (9 Outlets)' },
+              { id: 'selangor', label: 'SELANGOR (7 Outlets)' },
+              { id: 'petaling-jaya', label: 'PETALING JAYA (2 Outlets)' },
+            ] as const
+          ).map((z) => {
+            const active = activeZone === z.id;
+            return (
+              <button
+                key={z.id}
+                type="button"
+                id={`btn-zone-${z.id}`}
+                onClick={() => setActiveZone(z.id)}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
+                  active
+                    ? z.id === 'selangor'
+                      ? 'bg-[#0052CC] text-white border-[#0052CC] shadow-xs'
+                      : z.id === 'petaling-jaya'
+                        ? 'bg-[#FF6B00] text-white border-[#FF6B00] shadow-xs'
+                        : 'bg-[#0B1F3A] text-white border-[#0B1F3A] shadow-xs'
+                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
+                }`}
+              >
+                {z.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -247,7 +304,7 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
           </div>
           <p className="font-mono text-2xl font-extrabold text-[#0B1F3A] tabular-nums">
             {declaredCount}
-            <span className="text-sm font-bold text-slate-400"> / {OUTLETS.length}</span>
+            <span className="text-sm font-bold text-slate-400"> / {zoneOutlets.length}</span>
           </p>
           <p className="text-[11px] font-medium text-slate-500 mt-2">
             <span className="text-amber-700 font-bold">{inProgressCount} live</span> •{' '}
@@ -256,17 +313,17 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
         </div>
       </div>
 
-      {/* Outlet Submission Tracker (9 Live Status Cards) */}
+      {/* Outlet Submission Tracker */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0B1F3A]">
-              Outlet Submission Tracker (9 Outlets)
+              Outlet Submission Tracker — {zoneMeta.label}
             </h3>
             <p className="text-[11px] text-slate-500">
               {session.role === 'regional_admin'
                 ? 'Click any outlet card to inspect or amend its live tracker'
-                : 'Live submission status across all URSELPJ stores'}
+                : 'Live submission status across URSELPJ stores'}
             </p>
           </div>
           <div className="flex items-center gap-3 text-[11px] font-bold">
@@ -372,22 +429,28 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
         </div>
       </div>
 
-      {/* EOD Export Toolbar (Regional Master View) */}
+      {/* EOD Export Toolbar (Zone-Aware Regional Master View) */}
       <ExportToolbar
         reportCardOptions={{
-          titleLabel: 'URSELPJ REGIONAL MASTER (9 OUTLETS)',
+          titleLabel: zoneMeta.reportTitle,
           dateKey,
           record: agg,
-          subtitleNote: `EOD DECLARED: ${declaredCount}/${OUTLETS.length} OUTLETS`,
+          subtitleNote: `EOD DECLARED: ${declaredCount}/${zoneOutlets.length} OUTLETS`,
         }}
-        fileSlug="regional-master-9outlets"
-        whatsAppText={generateRegionalWhatsAppReport(dateKey, recordsByOutlet)}
+        fileSlug={zoneMeta.slug}
+        whatsAppText={generateRegionalWhatsAppReport(
+          dateKey,
+          recordsByOutlet,
+          zoneOutlets,
+          zoneMeta.reportTitle
+        )}
         dateKey={dateKey}
-        allRecordsByOutlet={recordsByOutlet}
+        allRecordsByOutlet={zoneRecordsByOutlet}
       />
 
       {/* Yesterday vs Today Performance Comparison & Highest/Lowest by KPI Element */}
       <RegionalPerformanceAnalytics
+        zone={activeZone}
         dateKey={dateKey}
         yesterdayDateKey={yesterdayDateKey}
         recordsByOutlet={recordsByOutlet}
@@ -399,7 +462,11 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
       <div className="bg-white rounded-2xl border-2 border-[#0B1F3A] shadow-sm overflow-hidden">
         <div className="px-4 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm sm:text-base font-extrabold text-[#0B1F3A]">
-            URSELPJ Consolidated KPI Summary (9 Outlets)
+            {activeZone === 'selangor'
+              ? 'UR SELANGOR Consolidated KPI Summary (7 Outlets)'
+              : activeZone === 'petaling-jaya'
+                ? 'UR PETALING JAYA Consolidated KPI Summary (2 Outlets)'
+                : 'URSELPJ Consolidated KPI Summary (9 Outlets)'}
           </span>
           <span className="font-mono text-sm font-extrabold text-[#0B1F3A]">
             Date: {formatDisplayDate(dateKey)}

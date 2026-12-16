@@ -1,23 +1,61 @@
+export type RegionalZone = 'all' | 'selangor' | 'petaling-jaya';
+
 export interface OutletConfig {
   id: string;
   name: string;
   shortName: string;
   pin: string;
+  zone: 'selangor' | 'petaling-jaya';
 }
 
 export const REGIONAL_MASTER_PIN = '5445';
 
 export const OUTLETS: OutletConfig[] = [
-  { id: 'shah-alam', name: 'Unifi Store Shah Alam', shortName: 'Shah Alam', pin: '1001' },
-  { id: 'setapak', name: 'Unifi Store Setapak', shortName: 'Setapak', pin: '1002' },
-  { id: 'kepong', name: 'Unifi Store Kepong', shortName: 'Kepong', pin: '1003' },
-  { id: 'bukit-raja', name: 'Unifi Store Bukit Raja', shortName: 'Bukit Raja', pin: '1004' },
-  { id: 'kajang', name: 'Unifi Store Kajang', shortName: 'Kajang', pin: '1005' },
-  { id: 'damansara-utama', name: 'Unifi Store Damansara Utama', shortName: 'Damansara Utama', pin: '1006' },
-  { id: 'kuala-selangor', name: 'Unifi Store Kuala Selangor', shortName: 'Kuala Selangor', pin: '1007' },
-  { id: 'kuala-kubu-bharu', name: 'Unifi Store Kuala Kubu Bharu', shortName: 'Kuala Kubu Bharu', pin: '1008' },
-  { id: 'banting', name: 'Unifi Store Banting', shortName: 'Banting', pin: '1009' },
+  { id: 'shah-alam', name: 'Unifi Store Shah Alam', shortName: 'Shah Alam', pin: '1001', zone: 'selangor' },
+  { id: 'setapak', name: 'Unifi Store Setapak', shortName: 'Setapak', pin: '1002', zone: 'selangor' },
+  { id: 'kepong', name: 'Unifi Store Kepong', shortName: 'Kepong', pin: '1003', zone: 'selangor' },
+  { id: 'bukit-raja', name: 'Unifi Store Bukit Raja', shortName: 'Bukit Raja', pin: '1004', zone: 'selangor' },
+  { id: 'kajang', name: 'Unifi Store Kajang', shortName: 'Kajang', pin: '1005', zone: 'petaling-jaya' },
+  { id: 'damansara-utama', name: 'Unifi Store Damansara Utama', shortName: 'Damansara Utama', pin: '1006', zone: 'petaling-jaya' },
+  { id: 'kuala-selangor', name: 'Unifi Store Kuala Selangor', shortName: 'Kuala Selangor', pin: '1007', zone: 'selangor' },
+  { id: 'kuala-kubu-bharu', name: 'Unifi Store Kuala Kubu Bharu', shortName: 'Kuala Kubu Bharu', pin: '1008', zone: 'selangor' },
+  { id: 'banting', name: 'Unifi Store Banting', shortName: 'Banting', pin: '1009', zone: 'selangor' },
 ];
+
+export function getOutletsByZone(zone: RegionalZone): OutletConfig[] {
+  if (zone === 'all') return OUTLETS;
+  return OUTLETS.filter((o) => o.zone === zone);
+}
+
+export function getZoneMeta(zone: RegionalZone): {
+  label: string;
+  reportTitle: string;
+  slug: string;
+  count: number;
+} {
+  if (zone === 'selangor') {
+    return {
+      label: 'SELANGOR (7 Outlets)',
+      reportTitle: 'UR SELANGOR REGIONAL MASTER (7 OUTLETS)',
+      slug: 'selangor-7outlets',
+      count: 7,
+    };
+  }
+  if (zone === 'petaling-jaya') {
+    return {
+      label: 'PETALING JAYA (2 Outlets)',
+      reportTitle: 'UR PETALING JAYA REGIONAL MASTER (2 OUTLETS)',
+      slug: 'petaling-jaya-2outlets',
+      count: 2,
+    };
+  }
+  return {
+    label: 'All URSELPJ (9 Outlets)',
+    reportTitle: 'URSELPJ REGIONAL MASTER (9 OUTLETS)',
+    slug: 'regional-master-9outlets',
+    count: 9,
+  };
+}
 
 export type MainKpiKey =
   | 'ufConsumer'
@@ -188,11 +226,12 @@ export function calcRecordTotals(record: OutletDayRecord): CalculatedTotals {
 
 export function aggregateRegionalRecords(
   dateKey: string,
-  recordsByOutlet: Record<string, OutletDayRecord>
+  recordsByOutlet: Record<string, OutletDayRecord>,
+  outletsSubset: OutletConfig[] = OUTLETS
 ): OutletDayRecord {
   const agg = createEmptyRecord('regional-all', dateKey);
 
-  for (const outlet of OUTLETS) {
+  for (const outlet of outletsSubset) {
     const rec = recordsByOutlet[outlet.id];
     if (!rec) continue;
     for (const key of MAIN_KPI_KEYS) {
