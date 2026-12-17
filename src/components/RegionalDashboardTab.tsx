@@ -442,7 +442,9 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
           dateKey,
           recordsByOutlet,
           zoneOutlets,
-          zoneMeta.reportTitle
+          zoneMeta.reportTitle,
+          yesterdayDateKey,
+          yesterdayRecordsByOutlet
         )}
         dateKey={dateKey}
         allRecordsByOutlet={zoneRecordsByOutlet}

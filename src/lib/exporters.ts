@@ -344,7 +344,48 @@ export function downloadOfficialReportCardPng(opts: ReportCardOptions, fileSlug:
   document.body.removeChild(link);
 }
 
-export function generateOutletWhatsAppReport(outletName: string, record: OutletDayRecord): string {
+function formatSignedDelta(diff: number, suffix = ''): string {
+  if (diff > 0) return `+${diff}${suffix}`;
+  if (diff < 0) return `${diff}${suffix}`;
+  return `0${suffix}`;
+}
+
+function buildKpiAchievementLists(record: OutletDayRecord) {
+  const kpiStats = KPI_DEFINITIONS.map((def) => {
+    const k = record.kpis[def.key];
+    const pct = calcAchievement(k.actual, k.target);
+    const gap = Math.max(0, k.target - k.actual);
+    return {
+      key: def.key,
+      label: def.label,
+      actual: k.actual,
+      target: k.target,
+      pct,
+      gap,
+    };
+  });
+
+  const achieved = kpiStats
+    .filter((s) => s.target > 0 && s.pct >= 100)
+    .sort((a, b) => b.pct - a.pct);
+
+  const missed = kpiStats
+    .filter((s) => s.target > 0 && s.pct < 80)
+    .sort((a, b) => a.pct - b.pct || b.gap - a.gap);
+
+  const biggestGaps = kpiStats
+    .filter((s) => s.gap > 0)
+    .sort((a, b) => b.gap - a.gap);
+
+  return { achieved, missed, biggestGaps };
+}
+
+export function generateOutletWhatsAppReport(
+  outletName: string,
+  record: OutletDayRecord,
+  yesterdayDateKey?: string,
+  yesterdayRecord?: OutletDayRecord
+): string {
   const totals = calcRecordTotals(record);
   const displayDate = formatDisplayDate(record.dateKey);
   const totalStyle = getAchievementBadgeStyle(totals.totalAchievement);
@@ -358,6 +399,85 @@ export function generateOutletWhatsAppReport(outletName: string, record: OutletD
     const emoji = getAchievementBadgeStyle(pct).emoji;
     return `${emoji} ${label}: ${actual}/${target} (${pct}%)`;
   };
+
+  const { achieved, missed, biggestGaps } = buildKpiAchievementLists(record);
+  const yestTotals = yesterdayRecord ? calcRecordTotals(yesterdayRecord) : null;
+  const yestShort = yesterdayDateKey ? formatDisplayDate(yesterdayDateKey).slice(0, 5) : 'Yest';
+
+  const insightLines: string[] = [``, `━━━ *🧠 EXECUTIVE SUMMARY & INSIGHTS* ━━━`];
+
+  // 1. Yesterday vs Today
+  if (yesterdayRecord && yestTotals && yestTotals.hasData) {
+    const salesDiff = totals.totalActual - yestTotals.totalActual;
+    const achDiff = totals.totalAchievement - yestTotals.totalAchievement;
+    const wiDiff = record.totalWalkIn - yesterdayRecord.totalWalkIn;
+    const convDiff = totals.salesConversion - yestTotals.salesConversion;
+    insightLines.push(
+      `📊 *Vs Yesterday (${yestShort}):*`,
+      `• Sales: ${formatSignedDelta(salesDiff)} (${yestTotals.totalActual} → ${totals.totalActual} | Ach: ${yestTotals.totalAchievement}% → ${totals.totalAchievement}%, ${formatSignedDelta(achDiff, '%')})`,
+      `• Walk-In: ${formatSignedDelta(wiDiff)} (${yesterdayRecord.totalWalkIn} → ${record.totalWalkIn}) | Conv: ${formatSignedDelta(convDiff, '%')} (${yestTotals.salesConversion}% → ${totals.salesConversion}%)`
+    );
+  } else {
+    insightLines.push(
+      `📊 *Vs Yesterday (${yestShort}):*`,
+      `• No comparison data recorded on ${yestShort}.`
+    );
+  }
+
+  // 2. What's Achieved
+  insightLines.push(``, `✅ *Achieved (≥100% Target):*`);
+  if (achieved.length > 0) {
+    const topStr = achieved
+      .slice(0, 5)
+      .map((k) => `${k.label} (${k.pct}%)`)
+      .join(', ');
+    insightLines.push(`• KPIs (${achieved.length}/11): ${topStr}`);
+  } else {
+    insightLines.push(`• No KPI elements reached 100% target yet.`);
+  }
+  if (record.breakdown.uni5g3969 > 0) {
+    insightLines.push(
+      `• SIM Contract Attach: ${totals.simContractPct}% (${totals.simContractPct >= 30 ? 'Above 30% benchmark ✅' : 'Below 30% benchmark ⚠️'})`
+    );
+  }
+
+  // 3. What Didn't Achieve / Gaps
+  insightLines.push(``, `⚠️ *Gaps / Below Target (<80%):*`);
+  if (missed.length > 0) {
+    const missStr = missed
+      .slice(0, 5)
+      .map((k) => `${k.label} (${k.pct}%, -${k.gap})`)
+      .join(', ');
+    insightLines.push(`• Lagging KPIs (${missed.length}): ${missStr}`);
+  } else {
+    insightLines.push(`• Zero KPIs below 80% — strong across-the-board execution!`);
+  }
+
+  // 4. Moving Forward
+  const totalGap = Math.max(0, totals.totalTarget - totals.totalActual);
+  insightLines.push(``, `🚀 *Moving Forward:*`);
+  if (totalGap > 0) {
+    const focusKpis = biggestGaps
+      .slice(0, 2)
+      .map((k) => `${k.label} (-${k.gap})`)
+      .join(' & ');
+    insightLines.push(
+      `• Close the ${totalGap}-unit gap to 100% by prioritizing ${focusKpis || 'lagging KPIs'} tomorrow.`
+    );
+  } else {
+    insightLines.push(
+      `• Daily target achieved (${totals.totalAchievement}%) — sustain momentum and protect SIM Contract attach rate.`
+    );
+  }
+  if (totals.salesConversion < 45 && record.totalWalkIn > 0) {
+    insightLines.push(
+      `• Lift conversion from ${totals.salesConversion}% toward ≥50% via structured walk-in needs discovery & bundle pitching.`
+    );
+  } else if (totals.simContractPct < 30 && record.breakdown.uni5g3969 > 0) {
+    insightLines.push(
+      `• Drive SIM Contract attach from ${totals.simContractPct}% to ≥30% on every UNI5G 39 & 69 activation.`
+    );
+  }
 
   return [
     `📊 *URSELPJ DAILY SALES & KPI REPORT*`,
@@ -389,6 +509,7 @@ export function generateOutletWhatsAppReport(outletName: string, record: OutletD
     `${totalStyle.emoji} *TOTAL SALES:* ${totals.totalActual} / ${totals.totalTarget} (*${totals.totalAchievement}%*)`,
     `🚶 *TOTAL WALK IN:* ${record.totalWalkIn}`,
     `🎯 *SALES CONVERSION:* ${totals.salesConversion}%`,
+    ...insightLines,
   ].join('\n');
 }
 
@@ -396,7 +517,9 @@ export function generateRegionalWhatsAppReport(
   dateKey: string,
   recordsByOutlet: Record<string, OutletDayRecord>,
   outletsSubset = OUTLETS,
-  titleOverride?: string
+  titleOverride?: string,
+  yesterdayDateKey?: string,
+  yesterdayRecordsByOutlet?: Record<string, OutletDayRecord>
 ): string {
   const agg = aggregateRegionalRecords(dateKey, recordsByOutlet, outletsSubset);
   const aggTotals = calcRecordTotals(agg);
@@ -404,18 +527,178 @@ export function generateRegionalWhatsAppReport(
   const title = titleOverride || `URSELPJ REGIONAL MASTER KPI REPORT (${outletsSubset.length} OUTLETS)`;
 
   let declaredCount = 0;
-  const outletLines = outletsSubset.map((outlet) => {
+  const outletStats = outletsSubset.map((outlet) => {
     const rec = recordsByOutlet[outlet.id];
     const t = rec ? calcRecordTotals(rec) : null;
+    const yRec = yesterdayRecordsByOutlet?.[outlet.id];
+    const yt = yRec ? calcRecordTotals(yRec) : null;
     const isDeclared = rec?.eodStatus === 'declared';
     if (isDeclared) declaredCount++;
-    const statusIcon = isDeclared ? '🟢' : t?.hasData ? '🟡' : '⚪';
-    const salesStr = t ? `${t.totalActual}/${t.totalTarget} (${t.totalAchievement}%)` : '0/0 (0%)';
-    const convStr = t ? `Conv: ${t.salesConversion}%` : 'Conv: 0%';
-    return `${statusIcon} ${outlet.shortName}: ${salesStr} | ${convStr}`;
+    return {
+      outlet,
+      isDeclared,
+      actual: t?.totalActual ?? 0,
+      target: t?.totalTarget ?? 0,
+      ach: t?.totalAchievement ?? 0,
+      walkIn: rec?.totalWalkIn ?? 0,
+      conv: t?.salesConversion ?? 0,
+      hasData: Boolean(t?.hasData),
+      salesDiff: (t?.totalActual ?? 0) - (yt?.totalActual ?? 0),
+    };
+  });
+
+  const outletLines = outletStats.map((s) => {
+    const statusIcon = s.isDeclared ? '🟢' : s.hasData ? '🟡' : '⚪';
+    return `${statusIcon} ${s.outlet.shortName}: ${s.actual}/${s.target} (${s.ach}%) | Conv: ${s.conv}%`;
   });
 
   const totalEmoji = getAchievementBadgeStyle(aggTotals.totalAchievement).emoji;
+
+  // Build Executive Keypoint Insights
+  const insightLines: string[] = [``, `━━━ *🧠 EXECUTIVE SUMMARY & INSIGHTS* ━━━`];
+
+  // 1. Yesterday vs Today Comparison
+  const yestShort = yesterdayDateKey ? formatDisplayDate(yesterdayDateKey).slice(0, 5) : 'Yest';
+  const yestAgg =
+    yesterdayDateKey && yesterdayRecordsByOutlet
+      ? aggregateRegionalRecords(yesterdayDateKey, yesterdayRecordsByOutlet, outletsSubset)
+      : null;
+  const yestTotals = yestAgg ? calcRecordTotals(yestAgg) : null;
+
+  if (yestAgg && yestTotals && yestTotals.hasData) {
+    const salesDiff = aggTotals.totalActual - yestTotals.totalActual;
+    const achDiff = aggTotals.totalAchievement - yestTotals.totalAchievement;
+    const wiDiff = agg.totalWalkIn - yestAgg.totalWalkIn;
+    const convDiff = aggTotals.salesConversion - yestTotals.salesConversion;
+
+    const byDiffDesc = [...outletStats].sort((a, b) => b.salesDiff - a.salesDiff);
+    const topImprover = byDiffDesc[0];
+    const biggestDip = byDiffDesc[byDiffDesc.length - 1];
+
+    insightLines.push(
+      `📊 *Vs Yesterday (${yestShort}):*`,
+      `• Sales: ${formatSignedDelta(salesDiff)} (${yestTotals.totalActual} → ${aggTotals.totalActual} | Ach: ${yestTotals.totalAchievement}% → ${aggTotals.totalAchievement}%, ${formatSignedDelta(achDiff, '%')})`,
+      `• Walk-In: ${formatSignedDelta(wiDiff)} (${yestAgg.totalWalkIn} → ${agg.totalWalkIn}) | Conv: ${formatSignedDelta(convDiff, '%')} (${yestTotals.salesConversion}% → ${aggTotals.salesConversion}%)`
+    );
+    if (topImprover && biggestDip && outletsSubset.length > 1) {
+      insightLines.push(
+        `• Momentum: Top Gain ${topImprover.outlet.shortName} (${formatSignedDelta(topImprover.salesDiff)}) | Biggest Dip ${biggestDip.outlet.shortName} (${formatSignedDelta(biggestDip.salesDiff)})`
+      );
+    }
+  } else {
+    insightLines.push(
+      `📊 *Vs Yesterday (${yestShort}):*`,
+      `• No comparison data recorded on ${yestShort}.`
+    );
+  }
+
+  // 2. What's Achieved (Outlets & KPIs)
+  const achievedOutlets = outletStats
+    .filter((s) => s.target > 0 && s.ach >= 100)
+    .sort((a, b) => b.ach - a.ach);
+  const nearOutlets = outletStats
+    .filter((s) => s.target > 0 && s.ach >= 80 && s.ach < 100)
+    .sort((a, b) => b.ach - a.ach);
+  const missedOutlets = outletStats
+    .filter((s) => s.target > 0 && s.ach < 80)
+    .sort((a, b) => a.ach - b.ach);
+
+  const { achieved: achievedKpis, missed: missedKpis, biggestGaps } = buildKpiAchievementLists(agg);
+
+  insightLines.push(``, `✅ *Achieved (≥100% Target):*`);
+  if (achievedOutlets.length > 0) {
+    insightLines.push(
+      `• Outlets (${achievedOutlets.length}/${outletsSubset.length}): ${achievedOutlets
+        .map((s) => `${s.outlet.shortName} (${s.ach}%)`)
+        .join(', ')}`
+    );
+  } else {
+    insightLines.push(`• Outlets (0/${outletsSubset.length}): No outlet reached 100% target yet.`);
+  }
+  if (achievedKpis.length > 0) {
+    insightLines.push(
+      `• Top KPIs (${achievedKpis.length}/11): ${achievedKpis
+        .slice(0, 4)
+        .map((k) => `${k.label} (${k.pct}%)`)
+        .join(', ')}`
+    );
+  }
+  if (agg.breakdown.uni5g3969 > 0) {
+    insightLines.push(
+      `• SIM Contract Attach: ${aggTotals.simContractPct}% (${aggTotals.simContractPct >= 30 ? 'Above 30% benchmark ✅' : 'Below 30% benchmark ⚠️'})`
+    );
+  }
+
+  // 3. What Didn't Achieve / Gaps
+  insightLines.push(``, `⚠️ *Gaps / Below Target:*`);
+  if (nearOutlets.length > 0) {
+    insightLines.push(
+      `• Near Target (80–99%): ${nearOutlets
+        .map((s) => `${s.outlet.shortName} (${s.ach}%)`)
+        .join(', ')}`
+    );
+  }
+  if (missedOutlets.length > 0) {
+    insightLines.push(
+      `• Below 80% (${missedOutlets.length}/${outletsSubset.length}): ${missedOutlets
+        .map((s) => `${s.outlet.shortName} (${s.ach}%)`)
+        .join(', ')}`
+    );
+  } else {
+    insightLines.push(`• Zero outlets below 80% target.`);
+  }
+  if (missedKpis.length > 0) {
+    insightLines.push(
+      `• Lagging KPIs: ${missedKpis
+        .slice(0, 4)
+        .map((k) => `${k.label} (${k.pct}%, -${k.gap})`)
+        .join(', ')}`
+    );
+  }
+
+  // 4. Moving Forward (Action Plan)
+  const regionalGap = Math.max(0, aggTotals.totalTarget - aggTotals.totalActual);
+  const lowConvOutlets = outletStats
+    .filter((s) => s.walkIn > 0 && s.conv < 45)
+    .sort((a, b) => a.conv - b.conv);
+  const topConvOutlet = [...outletStats]
+    .filter((s) => s.walkIn > 0)
+    .sort((a, b) => b.conv - a.conv)[0];
+
+  insightLines.push(``, `🚀 *Moving Forward (Action Plan):*`);
+  if (missedOutlets.length > 0 && regionalGap > 0) {
+    const focusStores = missedOutlets
+      .slice(0, 3)
+      .map((s) => `${s.outlet.shortName} (${s.ach}%)`)
+      .join(', ');
+    insightLines.push(
+      `• Priority coaching for ${focusStores} to recover the ${regionalGap}-unit daily shortfall.`
+    );
+  } else if (regionalGap === 0) {
+    insightLines.push(
+      `• Regional target achieved (${aggTotals.totalAchievement}%) — lock in momentum for tomorrow's run-rate.`
+    );
+  }
+
+  if (biggestGaps.length > 0) {
+    const topLagging = biggestGaps
+      .slice(0, 2)
+      .map((k) => `${k.label} (-${k.gap})`)
+      .join(' & ');
+    insightLines.push(
+      `• Push high-gap KPIs (${topLagging}) via walk-in cross-sell & SME outreach.`
+    );
+  }
+
+  if (lowConvOutlets.length > 0 && topConvOutlet) {
+    const lowConvNames = lowConvOutlets
+      .slice(0, 3)
+      .map((s) => `${s.outlet.shortName} (${s.conv}%)`)
+      .join(', ');
+    insightLines.push(
+      `• Replicate ${topConvOutlet.outlet.shortName} (${topConvOutlet.conv}% conv) closing pitch at lower-conversion stores: ${lowConvNames}.`
+    );
+  }
 
   return [
     `🏆 *${title}*`,
@@ -430,6 +713,7 @@ export function generateRegionalWhatsAppReport(
     ``,
     `━━━ *OUTLET BREAKDOWN* ━━━`,
     ...outletLines,
+    ...insightLines,
   ].join('\n');
 }
 

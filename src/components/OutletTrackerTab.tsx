@@ -926,7 +926,12 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
               : 'STATUS: IN PROGRESS',
         }}
         fileSlug={outlet.id}
-        whatsAppText={generateOutletWhatsAppReport(outlet.name, record)}
+        whatsAppText={generateOutletWhatsAppReport(
+          outlet.name,
+          record,
+          yesterdayDateKey,
+          yesterdayRecord
+        )}
         dateKey={dateKey}
         allRecordsByOutlet={allRecordsByOutlet}
       />
