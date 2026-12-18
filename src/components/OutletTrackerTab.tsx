@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Calendar,
   Copy,
   Target,
   Lock,
@@ -11,8 +10,6 @@ import {
   Clock,
   History,
   User,
-  ChevronLeft,
-  ChevronRight,
   Building2,
   Info,
   AlertTriangle,
@@ -38,12 +35,12 @@ import {
   formatTimeNow,
   formatTimestampReadable,
   getYesterdayDateKey,
-  shiftDateKey,
 } from '../lib/dateUtils';
 import { fetchOutletRecordOnce, type SaveRecordResult } from '../lib/storage';
 import { generateOutletWhatsAppReport } from '../lib/exporters';
 import { ExportToolbar } from './ExportToolbar';
 import { OutletPerformanceAnalytics } from './OutletPerformanceAnalytics';
+import { DatePickerCalendar } from './DatePickerCalendar';
 
 interface OutletTrackerTabProps {
   session: AuthSession;
@@ -463,38 +460,12 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
               </select>
             </div>
 
-            {/* Date Picker with DD/MM/YYYY display */}
-            <div className="flex items-center bg-slate-50 border border-slate-300 rounded-xl overflow-hidden">
-              <button
-                type="button"
-                onClick={() => onChangeDate(shiftDateKey(dateKey, -1))}
-                aria-label="Previous day"
-                className="px-2.5 py-2.5 hover:bg-slate-200/70 text-slate-600 cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <label className="relative flex items-center gap-1.5 px-2.5 py-2 cursor-pointer">
-                <Calendar className="w-4 h-4 text-[#FF6B00] shrink-0" />
-                <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                  {formatDisplayDate(dateKey)}
-                </span>
-                <input
-                  type="date"
-                  value={dateKey}
-                  onChange={(e) => e.target.value && onChangeDate(e.target.value)}
-                  className="absolute inset-0 opacity-0 cursor-pointer"
-                  aria-label="Select date"
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => onChangeDate(shiftDateKey(dateKey, 1))}
-                aria-label="Next day"
-                className="px-2.5 py-2.5 hover:bg-slate-200/70 text-slate-600 cursor-pointer"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
+            {/* Interactive Full Month Calendar Picker */}
+            <DatePickerCalendar
+              dateKey={dateKey}
+              onChangeDate={onChangeDate}
+              align="left"
+            />
           </div>
 
           {/* EOD Status Badge & Live Sync Indicator */}

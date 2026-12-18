@@ -1,8 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Calendar,
-  ChevronLeft,
-  ChevronRight,
   CheckCircle2,
   Clock,
   CircleDashed,
@@ -25,10 +22,11 @@ import {
   type OutletDayRecord,
   type MainKpiKey,
 } from '../types/kpi';
-import { formatDisplayDate, shiftDateKey } from '../lib/dateUtils';
+import { formatDisplayDate } from '../lib/dateUtils';
 import { generateRegionalWhatsAppReport } from '../lib/exporters';
 import { ExportToolbar } from './ExportToolbar';
 import { RegionalPerformanceAnalytics } from './RegionalPerformanceAnalytics';
+import { DatePickerCalendar } from './DatePickerCalendar';
 
 interface RegionalDashboardTabProps {
   session: AuthSession;
@@ -172,36 +170,12 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center bg-slate-50 border border-slate-300 rounded-xl overflow-hidden self-start sm:self-auto">
-            <button
-              type="button"
-              onClick={() => onChangeDate(shiftDateKey(dateKey, -1))}
-              aria-label="Previous day"
-              className="px-2.5 py-2 hover:bg-slate-200/70 text-slate-600 cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <label className="relative flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer">
-              <Calendar className="w-4 h-4 text-[#FF6B00] shrink-0" />
-              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                {formatDisplayDate(dateKey)}
-              </span>
-              <input
-                type="date"
-                value={dateKey}
-                onChange={(e) => e.target.value && onChangeDate(e.target.value)}
-                className="absolute inset-0 opacity-0 cursor-pointer"
-                aria-label="Select date"
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() => onChangeDate(shiftDateKey(dateKey, 1))}
-              aria-label="Next day"
-              className="px-2.5 py-2 hover:bg-slate-200/70 text-slate-600 cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
+          <div className="self-start sm:self-auto">
+            <DatePickerCalendar
+              dateKey={dateKey}
+              onChangeDate={onChangeDate}
+              align="right"
+            />
           </div>
         </div>
 
