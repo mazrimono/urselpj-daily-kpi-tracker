@@ -698,6 +698,35 @@ export async function fetchDateRecordsOnce(
 }
 
 /**
+ * Walks back day-by-day (up to 7 days) to find the most recent open business day
+ * with non-zero KPI targets (automatically skipping closed Sundays / holidays).
+ */
+export async function findLastOpenDayTargets(
+  outletId: string,
+  dateKey: string,
+  maxLookbackDays = 7
+): Promise<{ sourceDateKey: string; targets: Record<MainKpiKey, number>; totalTarget: number } | null> {
+  let cursor = dateKey;
+  for (let i = 0; i < maxLookbackDays; i++) {
+    cursor = getYesterdayDateKey(cursor);
+    const prevRec = await fetchOutletRecordOnce(outletId, cursor);
+    if (!prevRec) continue;
+
+    let sum = 0;
+    const targets = {} as Record<MainKpiKey, number>;
+    for (const k of MAIN_KPI_KEYS) {
+      const t = Number(prevRec.kpis[k]?.target || 0);
+      targets[k] = t;
+      sum += t;
+    }
+    if (sum > 0) {
+      return { sourceDateKey: cursor, targets, totalTarget: sum };
+    }
+  }
+  return null;
+}
+
+/**
  * Real-time onSnapshot listener for an entire month (Day 1 to Day 28/29/30/31).
  * Uses a single-field range query on `dateKey` so no custom Firestore composite index is required.
  * Returns a nested map: recordsByDate[dateKey][outletId].

@@ -92,3 +92,9 @@ export function formatShortWeekday(dateKey: string): string {
   const dt = new Date(y, m - 1, d);
   return dt.toLocaleDateString('en-MY', { weekday: 'short' });
 }
+
+export function isMondayDateKey(dateKey: string): boolean {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (!y || !m || !d) return false;
+  return new Date(y, m - 1, d).getDay() === 1;
+}

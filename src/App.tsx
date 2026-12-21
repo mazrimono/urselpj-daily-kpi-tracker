@@ -13,16 +13,26 @@ import {
 } from 'lucide-react';
 import {
   OUTLETS,
+  MAIN_KPI_KEYS,
   createEmptyRecord,
+  calcRecordTotals,
   type AuthSession,
   type OutletDayRecord,
 } from './types/kpi';
-import { getTodayDateKey, getYesterdayDateKey } from './lib/dateUtils';
+import {
+  getTodayDateKey,
+  getYesterdayDateKey,
+  isMondayDateKey,
+  formatDisplayDate,
+  formatShortWeekday,
+  formatTimeNow,
+} from './lib/dateUtils';
 import {
   subscribeDateRecords,
   subscribeOutletRecord,
   fetchDateRecordsOnce,
   fetchOutletRecordOnce,
+  findLastOpenDayTargets,
   saveOutletRecord,
   type SaveRecordResult,
 } from './lib/storage';
@@ -90,6 +100,52 @@ export default function App() {
   // Debounce refs for smooth rapid +1/-1 tapping without spamming Firestore
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRecordRef = useRef<OutletDayRecord | null>(null);
+  // Tracks `${dateKey}_${outletId}` pairs already checked for Monday auto-fill this session
+  const mondayCheckedRef = useRef<Set<string>>(new Set());
+
+  const autoFillMondayOutletIfEmpty = useCallback(async (rec: OutletDayRecord) => {
+    if (!isMondayDateKey(rec.dateKey)) return;
+    if (rec.eodStatus === 'declared') return;
+
+    const key = `${rec.dateKey}_${rec.outletId}`;
+    if (mondayCheckedRef.current.has(key)) return;
+    mondayCheckedRef.current.add(key);
+
+    if (calcRecordTotals(rec).totalTarget > 0) return;
+
+    const found = await findLastOpenDayTargets(rec.outletId, rec.dateKey);
+    if (!found || found.totalTarget <= 0) return;
+
+    const nextKpis = { ...rec.kpis };
+    for (const k of MAIN_KPI_KEYS) {
+      nextKpis[k] = { ...nextKpis[k], target: found.targets[k] };
+    }
+
+    const sourceLabel = `${formatShortWeekday(found.sourceDateKey)} ${formatDisplayDate(found.sourceDateKey)}`;
+    const nextRecord: OutletDayRecord = {
+      ...rec,
+      kpis: nextKpis,
+      auditTrail: [
+        {
+          id: `auto-mon-${Date.now()}-${rec.outletId}`,
+          timestamp: new Date().toISOString(),
+          timeLabel: formatTimeNow(),
+          kpiLabel: `Auto-filled Monday Targets (${found.totalTarget})`,
+          delta: 0,
+          newValue: found.totalTarget,
+          staffName: 'Auto-Schedule',
+          actionType: 'target',
+          note: `From ${sourceLabel} (Sunday closed)`,
+        },
+        ...rec.auditTrail,
+      ],
+    };
+
+    const res = await saveOutletRecord(nextRecord);
+    if (res.ok) {
+      setLastSyncedAt(res.syncedAt);
+    }
+  }, []);
 
   const flushPendingSave = useCallback(async () => {
     if (saveTimerRef.current) {
@@ -129,13 +185,20 @@ export default function App() {
         setRecordsByOutlet(data);
         setSyncMode(mode);
         setSyncError(null);
+        // On Mondays (since Sunday is closed), automatically populate targets for any outlet with 0 targets
+        if (isMondayDateKey(dateKey)) {
+          for (const outlet of OUTLETS) {
+            const rec = data[outlet.id] || createEmptyRecord(outlet.id, dateKey);
+            void autoFillMondayOutletIfEmpty(rec);
+          }
+        }
       },
       (err) => {
         setSyncError(`Regional Firestore listener error: ${err}`);
       }
     );
     return () => unsub();
-  }, [dateKey, syncVersion, session, activeTab]);
+  }, [dateKey, syncVersion, session, activeTab, autoFillMondayOutletIfEmpty]);
 
   // 1b. Yesterday's 9-outlet data — one-time fast fetch (no idle realtime socket)
   useEffect(() => {
@@ -170,13 +233,17 @@ export default function App() {
         }
         setActiveOutletRecord(rec);
         setSyncMode(mode);
+        // On Mondays (since Sunday is closed), auto-populate this store's targets from Saturday if 0
+        if (isMondayDateKey(dateKey)) {
+          void autoFillMondayOutletIfEmpty(rec);
+        }
       },
       (err) => {
         setSyncError(`Outlet Firestore sync error: ${err}`);
       }
     );
     return () => unsub();
-  }, [dateKey, selectedOutletId, syncVersion, session, activeTab]);
+  }, [dateKey, selectedOutletId, syncVersion, session, activeTab, autoFillMondayOutletIfEmpty]);
 
   // 2b. Yesterday's single-outlet data — one-time fast fetch (no idle realtime socket)
   useEffect(() => {

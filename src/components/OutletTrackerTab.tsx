@@ -32,11 +32,11 @@ import {
 } from '../types/kpi';
 import {
   formatDisplayDate,
+  formatShortWeekday,
   formatTimeNow,
   formatTimestampReadable,
-  getYesterdayDateKey,
 } from '../lib/dateUtils';
-import { fetchOutletRecordOnce, type SaveRecordResult } from '../lib/storage';
+import { findLastOpenDayTargets, type SaveRecordResult } from '../lib/storage';
 import { generateOutletWhatsAppReport } from '../lib/exporters';
 import { ExportToolbar } from './ExportToolbar';
 import { OutletPerformanceAnalytics } from './OutletPerformanceAnalytics';
@@ -210,48 +210,40 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
     }
     setCopyingTargets(true);
     try {
-      const yesterdayKey = getYesterdayDateKey(dateKey);
-      const yRec = await fetchOutletRecordOnce(selectedOutletId, yesterdayKey);
-      if (!yRec) {
-        showToast(`No target data found for ${formatDisplayDate(yesterdayKey)}.`, 'warn');
+      const found = await findLastOpenDayTargets(selectedOutletId, dateKey);
+      if (!found) {
+        showToast('No target data found in the past 7 days.', 'warn');
         return;
       }
 
       const nextKpis = { ...record.kpis };
-      let sumCopied = 0;
       for (const k of MAIN_KPI_KEYS) {
-        const t = Number(yRec.kpis[k]?.target || 0);
-        nextKpis[k] = { ...nextKpis[k], target: t };
-        sumCopied += t;
+        nextKpis[k] = { ...nextKpis[k], target: found.targets[k] };
       }
 
-      if (sumCopied === 0) {
-        showToast(`Yesterday (${formatDisplayDate(yesterdayKey)}) had 0 targets set.`, 'warn');
-        return;
-      }
-
+      const sourceLabel = `${formatShortWeekday(found.sourceDateKey)} ${formatDisplayDate(found.sourceDateKey)}`;
       const nextRecord: OutletDayRecord = {
         ...record,
         kpis: nextKpis,
         auditTrail: [
           makeAudit(
-            `Copied Yesterday's Targets (${sumCopied})`,
+            `Copied Targets (${found.totalTarget})`,
             0,
-            sumCopied,
+            found.totalTarget,
             'target',
-            `From ${formatDisplayDate(yesterdayKey)}`
+            `From ${sourceLabel}`
           ),
           ...record.auditTrail,
         ],
       };
       await persistRecord(
         nextRecord,
-        `Copied ${sumCopied} total daily targets from ${formatDisplayDate(yesterdayKey)}!`,
+        `Copied ${found.totalTarget} daily targets from ${sourceLabel}!`,
         true
       );
     } catch (err) {
       showToast(
-        `Failed to fetch yesterday's targets: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        `Failed to fetch previous targets: ${err instanceof Error ? err.message : 'Unknown error'}`,
         'err'
       );
     } finally {
