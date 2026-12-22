@@ -22,7 +22,7 @@ import {
   type MainKpiKey,
   MAIN_KPI_KEYS,
 } from '../types/kpi';
-import { getTodayDateKey, getYesterdayDateKey } from './dateUtils';
+import { getTodayDateKey, getYesterdayDateKey, isOutletClosedDay } from './dateUtils';
 import { SHARED_FIREBASE_CONFIG, hasValidSharedFirebaseConfig } from './firebaseConfig';
 
 export interface FirebaseConfigData {
@@ -183,11 +183,12 @@ function normalizeRecord(raw: Partial<OutletDayRecord> | undefined, outletId: st
   const base = createEmptyRecord(outletId, dateKey);
   if (!raw) return base;
 
+  const closedDay = isOutletClosedDay(outletId, dateKey);
   const kpis = { ...base.kpis };
   for (const key of MAIN_KPI_KEYS) {
     if (raw.kpis?.[key]) {
       kpis[key] = {
-        target: Math.max(0, Number(raw.kpis[key].target || 0)),
+        target: closedDay ? 0 : Math.max(0, Number(raw.kpis[key].target || 0)),
         actual: Math.max(0, Number(raw.kpis[key].actual || 0)),
       };
     }
@@ -607,9 +608,18 @@ export function subscribeOutletRecord(
 
 export async function saveOutletRecord(record: OutletDayRecord): Promise<SaveRecordResult> {
   const syncedAt = new Date().toISOString();
+  const closedDay = isOutletClosedDay(record.outletId, record.dateKey);
+  const sanitizedKpis = { ...record.kpis };
+  if (closedDay) {
+    for (const key of MAIN_KPI_KEYS) {
+      sanitizedKpis[key] = { ...sanitizedKpis[key], target: 0 };
+    }
+  }
+
   const updated: OutletDayRecord = JSON.parse(
     JSON.stringify({
       ...record,
+      kpis: sanitizedKpis,
       updatedAt: syncedAt,
       auditTrail: record.auditTrail.slice(0, 60),
     })
@@ -699,7 +709,8 @@ export async function fetchDateRecordsOnce(
 
 /**
  * Walks back day-by-day (up to 7 days) to find the most recent open business day
- * with non-zero KPI targets (automatically skipping closed Sundays / holidays).
+ * with non-zero KPI targets (automatically skipping closed Sundays, closed Saturdays
+ * for KKB/Banting/Kuala Selangor, and holidays).
  */
 export async function findLastOpenDayTargets(
   outletId: string,
@@ -709,6 +720,7 @@ export async function findLastOpenDayTargets(
   let cursor = dateKey;
   for (let i = 0; i < maxLookbackDays; i++) {
     cursor = getYesterdayDateKey(cursor);
+    if (isOutletClosedDay(outletId, cursor)) continue;
     const prevRec = await fetchOutletRecordOnce(outletId, cursor);
     if (!prevRec) continue;
 
@@ -724,6 +736,81 @@ export async function findLastOpenDayTargets(
     }
   }
   return null;
+}
+
+/**
+ * One-time / on-demand cleanup across Cloud Firestore (and localStorage) that removes
+ * all KPI targets previously keyed in on:
+ * - Every Sunday (all 9 outlets)
+ * - Every Saturday (Kuala Kubu Bharu, Banting, and Kuala Selangor)
+ * Actuals, walk-ins, and breakdown counts are preserved untouched.
+ */
+export async function clearAllClosedDayTargets(): Promise<{ cleanedCount: number }> {
+  const db = getFirestoreInstance();
+  let cleanedCount = 0;
+
+  if (db) {
+    try {
+      const snapshot = await getDocs(collection(db, COLLECTION_NAME));
+      const updates: Promise<void>[] = [];
+
+      snapshot.forEach((docSnap) => {
+        const raw = docSnap.data() as Partial<OutletDayRecord>;
+        const dKey = raw.dateKey || docSnap.id.slice(0, 10);
+        const oId = raw.outletId || docSnap.id.slice(11);
+        if (!dKey || !oId || !isOutletClosedDay(oId, dKey)) return;
+
+        let hasNonZeroTarget = false;
+        const zeroedKpis = {} as Record<MainKpiKey, { target: number; actual: number }>;
+        for (const key of MAIN_KPI_KEYS) {
+          const existingTarget = Number(raw.kpis?.[key]?.target || 0);
+          const existingActual = Math.max(0, Number(raw.kpis?.[key]?.actual || 0));
+          if (existingTarget > 0) hasNonZeroTarget = true;
+          zeroedKpis[key] = { target: 0, actual: existingActual };
+        }
+
+        if (hasNonZeroTarget) {
+          cleanedCount++;
+          updates.push(
+            setDoc(
+              doc(db, COLLECTION_NAME, docSnap.id),
+              { kpis: zeroedKpis, updatedAt: new Date().toISOString() },
+              { merge: true }
+            )
+          );
+        }
+      });
+
+      if (updates.length > 0) {
+        await Promise.all(updates);
+      }
+    } catch (err) {
+      console.error('clearAllClosedDayTargets Firestore error:', err);
+    }
+    return { cleanedCount };
+  }
+
+  // Local storage cleanup
+  const store = readLocalStore();
+  let changed = false;
+  for (const [id, rec] of Object.entries(store)) {
+    if (!rec?.dateKey || !rec?.outletId) continue;
+    if (!isOutletClosedDay(rec.outletId, rec.dateKey)) continue;
+    let hadTarget = false;
+    for (const key of MAIN_KPI_KEYS) {
+      if (Number(rec.kpis?.[key]?.target || 0) > 0) {
+        rec.kpis[key].target = 0;
+        hadTarget = true;
+      }
+    }
+    if (hadTarget) {
+      store[id] = rec;
+      cleanedCount++;
+      changed = true;
+    }
+  }
+  if (changed) writeLocalStore(store);
+  return { cleanedCount };
 }
 
 /**

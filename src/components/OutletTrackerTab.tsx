@@ -35,6 +35,7 @@ import {
   formatShortWeekday,
   formatTimeNow,
   formatTimestampReadable,
+  isOutletClosedDay,
 } from '../lib/dateUtils';
 import { findLastOpenDayTargets, type SaveRecordResult } from '../lib/storage';
 import { generateOutletWhatsAppReport } from '../lib/exporters';
@@ -86,6 +87,7 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
   const outlet = OUTLETS.find((o) => o.id === selectedOutletId) || OUTLETS[0];
   const totals = calcRecordTotals(record);
   const isLocked = record.eodStatus === 'declared';
+  const isClosedDay = isOutletClosedDay(selectedOutletId, dateKey);
   const canSwitchOutlet = session.role === 'regional_admin';
 
   const showToast = (text: string, type: 'ok' | 'warn' | 'err' = 'ok') => {
@@ -313,7 +315,7 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
         {/* Target */}
         <div className="col-span-3 sm:col-span-2 flex flex-col sm:items-center">
           <span className="text-[10px] font-bold uppercase text-slate-400 sm:hidden mb-0.5">Target</span>
-          {targetEditMode && !isLocked ? (
+          {targetEditMode && !isLocked && !isClosedDay ? (
             <input
               type="number"
               min={0}
@@ -499,7 +501,7 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
             <button
               type="button"
               id="btn-copy-yesterday-target"
-              disabled={isLocked || copyingTargets || isSaving}
+              disabled={isLocked || isClosedDay || copyingTargets || isSaving}
               onClick={handleCopyYesterdayTarget}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-50 hover:bg-blue-100 text-[#0052CC] border border-blue-200 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
@@ -510,16 +512,16 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
             <button
               type="button"
               id="btn-toggle-target-mode"
-              disabled={isLocked}
+              disabled={isLocked || isClosedDay}
               onClick={() => setTargetEditMode((v) => !v)}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                targetEditMode
+                targetEditMode && !isClosedDay
                   ? 'bg-[#FF6B00] text-white border-[#E05A00] shadow-xs'
                   : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
               }`}
             >
               <Target className="w-3.5 h-3.5" />
-              {targetEditMode ? 'Done Editing Targets' : 'Target Setup Mode'}
+              {targetEditMode && !isClosedDay ? 'Done Editing Targets' : 'Target Setup Mode'}
             </button>
 
             <button
@@ -551,6 +553,18 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Scheduled Closed Day Banner (Sunday for all stores; Saturday for KKB, Banting, Kuala Selangor) */}
+      {isClosedDay && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 flex items-center gap-2.5 text-amber-900 text-xs font-semibold">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>
+            <strong>Scheduled Closed Day ({formatShortWeekday(dateKey)}):</strong> {outlet.name} is
+            closed on {formatShortWeekday(dateKey) === 'Sun' ? 'Sundays' : 'Saturdays'}. All daily
+            KPI targets are automatically set to <strong>0</strong>.
+          </span>
+        </div>
+      )}
 
       {/* EOD Locked Banner */}
       {isLocked && (

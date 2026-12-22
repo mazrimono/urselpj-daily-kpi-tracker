@@ -98,3 +98,24 @@ export function isMondayDateKey(dateKey: string): boolean {
   if (!y || !m || !d) return false;
   return new Date(y, m - 1, d).getDay() === 1;
 }
+
+/** Outlets closed on Saturdays (in addition to all 9 outlets being closed on Sundays). */
+export const SAT_CLOSED_OUTLET_IDS = new Set([
+  'kuala-kubu-bharu',
+  'banting',
+  'kuala-selangor',
+]);
+
+/**
+ * Returns true if the given outlet is scheduled closed on `dateKey`:
+ * - Every Sunday (day 0): ALL 9 outlets
+ * - Every Saturday (day 6): Kuala Kubu Bharu, Banting, and Kuala Selangor
+ */
+export function isOutletClosedDay(outletId: string, dateKey: string): boolean {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (!y || !m || !d) return false;
+  const dow = new Date(y, m - 1, d).getDay();
+  if (dow === 0) return true; // Sunday — all outlets closed
+  if (dow === 6 && SAT_CLOSED_OUTLET_IDS.has(outletId)) return true; // Saturday — 3 outlets closed
+  return false;
+}

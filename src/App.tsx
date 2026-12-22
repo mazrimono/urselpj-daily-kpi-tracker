@@ -33,6 +33,7 @@ import {
   fetchDateRecordsOnce,
   fetchOutletRecordOnce,
   findLastOpenDayTargets,
+  clearAllClosedDayTargets,
   saveOutletRecord,
   type SaveRecordResult,
 } from './lib/storage';
@@ -173,6 +174,19 @@ export default function App() {
       }
     };
   }, [dateKey, selectedOutletId, activeTab, flushPendingSave]);
+
+  // Automatically remove any targets previously keyed in on closed days
+  // (every Sunday for all outlets, and every Saturday for KKB, Banting, and Kuala Selangor)
+  const closedDayCleanupRanRef = useRef(false);
+  useEffect(() => {
+    if (!session || session.role !== 'regional_admin' || closedDayCleanupRanRef.current) return;
+    closedDayCleanupRanRef.current = true;
+    void clearAllClosedDayTargets().then(({ cleanedCount }) => {
+      if (cleanedCount > 0) {
+        setSyncVersion((v) => v + 1);
+      }
+    });
+  }, [session]);
 
   // 1. Regional Master live listener — ONLY active when Regional Admin is viewing the Regional tab
   useEffect(() => {
