@@ -26,6 +26,7 @@ import { formatDisplayDate } from '../lib/dateUtils';
 import { generateRegionalWhatsAppReport } from '../lib/exporters';
 import { ExportToolbar } from './ExportToolbar';
 import { RegionalPerformanceAnalytics } from './RegionalPerformanceAnalytics';
+import { RegionalChartsPanel } from './RegionalChartsPanel';
 import { DatePickerCalendar } from './DatePickerCalendar';
 
 interface RegionalDashboardTabProps {
@@ -422,6 +423,16 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
         )}
         dateKey={dateKey}
         allRecordsByOutlet={zoneRecordsByOutlet}
+      />
+
+      {/* Interactive Visual Analytics & Charts (Zone-Aware) */}
+      <RegionalChartsPanel
+        zone={activeZone}
+        dateKey={dateKey}
+        yesterdayDateKey={yesterdayDateKey}
+        recordsByOutlet={recordsByOutlet}
+        yesterdayRecordsByOutlet={yesterdayRecordsByOutlet}
+        onJumpToOutlet={onJumpToOutlet}
       />
 
       {/* Yesterday vs Today Performance Comparison & Highest/Lowest by KPI Element */}
