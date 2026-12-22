@@ -547,23 +547,14 @@ export const OutletPerformanceAnalytics: React.FC<OutletPerformanceAnalyticsProp
               <span className="text-sm font-bold">
                 {outletName} — Performance Comparison PNG Preview
               </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => downloadOutletComparisonPng(pngOpts)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#FF6B00] hover:bg-[#E05A00] text-white cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Download PNG
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewUrl(null)}
-                  className="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewUrl(null)}
+                aria-label="Close preview"
+                className="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
             <div className="p-4 bg-slate-100 max-h-[82vh] overflow-auto flex justify-center">
               <img
