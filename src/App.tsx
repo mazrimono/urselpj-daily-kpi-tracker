@@ -23,6 +23,7 @@ import {
   getTodayDateKey,
   getYesterdayDateKey,
   isMondayDateKey,
+  isOutletClosedDay,
   formatDisplayDate,
   formatShortWeekday,
   formatTimeNow,
@@ -101,52 +102,77 @@ export default function App() {
   // Debounce refs for smooth rapid +1/-1 tapping without spamming Firestore
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRecordRef = useRef<OutletDayRecord | null>(null);
-  // Tracks `${dateKey}_${outletId}` pairs already checked for Monday auto-fill this session
-  const mondayCheckedRef = useRef<Set<string>>(new Set());
+  // Tracks `${dateKey}_${outletId}` pairs already checked for auto-fill this session
+  const autoFillCheckedRef = useRef<Set<string>>(new Set());
 
-  const autoFillMondayOutletIfEmpty = useCallback(async (rec: OutletDayRecord) => {
-    if (!isMondayDateKey(rec.dateKey)) return;
-    if (rec.eodStatus === 'declared') return;
+  const autoFillOpenOutletIfEmpty = useCallback(
+    async (rec: OutletDayRecord, force = false): Promise<boolean> => {
+      if (isOutletClosedDay(rec.outletId, rec.dateKey)) return false;
+      if (rec.eodStatus === 'declared') return false;
+      if (calcRecordTotals(rec).totalTarget > 0) return false;
 
-    const key = `${rec.dateKey}_${rec.outletId}`;
-    if (mondayCheckedRef.current.has(key)) return;
-    mondayCheckedRef.current.add(key);
+      const key = `${rec.dateKey}_${rec.outletId}`;
+      if (!force && autoFillCheckedRef.current.has(key)) return false;
+      autoFillCheckedRef.current.add(key);
 
-    if (calcRecordTotals(rec).totalTarget > 0) return;
+      // Auto-trigger on Mondays OR whenever yesterday had 0 targets (closed day / public holiday like Christmas)
+      if (!force && !isMondayDateKey(rec.dateKey)) {
+        const prevKey = getYesterdayDateKey(rec.dateKey);
+        const prevRec = await fetchOutletRecordOnce(rec.outletId, prevKey);
+        const prevTarget = prevRec ? calcRecordTotals(prevRec).totalTarget : 0;
+        if (prevTarget > 0) return false;
+      }
 
-    const found = await findLastOpenDayTargets(rec.outletId, rec.dateKey);
-    if (!found || found.totalTarget <= 0) return;
+      const found = await findLastOpenDayTargets(rec.outletId, rec.dateKey);
+      if (!found || found.totalTarget <= 0) return false;
 
-    const nextKpis = { ...rec.kpis };
-    for (const k of MAIN_KPI_KEYS) {
-      nextKpis[k] = { ...nextKpis[k], target: found.targets[k] };
-    }
+      const nextKpis = { ...rec.kpis };
+      for (const k of MAIN_KPI_KEYS) {
+        nextKpis[k] = { ...nextKpis[k], target: found.targets[k] };
+      }
 
-    const sourceLabel = `${formatShortWeekday(found.sourceDateKey)} ${formatDisplayDate(found.sourceDateKey)}`;
-    const nextRecord: OutletDayRecord = {
-      ...rec,
-      kpis: nextKpis,
-      auditTrail: [
-        {
-          id: `auto-mon-${Date.now()}-${rec.outletId}`,
-          timestamp: new Date().toISOString(),
-          timeLabel: formatTimeNow(),
-          kpiLabel: `Auto-filled Monday Targets (${found.totalTarget})`,
-          delta: 0,
-          newValue: found.totalTarget,
-          staffName: 'Auto-Schedule',
-          actionType: 'target',
-          note: `From ${sourceLabel} (Sunday closed)`,
-        },
-        ...rec.auditTrail,
-      ],
-    };
+      const sourceLabel = `${formatShortWeekday(found.sourceDateKey)} ${formatDisplayDate(found.sourceDateKey)}`;
+      const nextRecord: OutletDayRecord = {
+        ...rec,
+        kpis: nextKpis,
+        auditTrail: [
+          {
+            id: `auto-target-${Date.now()}-${rec.outletId}`,
+            timestamp: new Date().toISOString(),
+            timeLabel: formatTimeNow(),
+            kpiLabel: `Auto-filled Targets (${found.totalTarget})`,
+            delta: 0,
+            newValue: found.totalTarget,
+            staffName: 'Auto-Schedule',
+            actionType: 'target',
+            note: `From ${sourceLabel}`,
+          },
+          ...rec.auditTrail,
+        ],
+      };
 
-    const res = await saveOutletRecord(nextRecord);
-    if (res.ok) {
-      setLastSyncedAt(res.syncedAt);
-    }
-  }, []);
+      const res = await saveOutletRecord(nextRecord);
+      if (res.ok) {
+        setLastSyncedAt(res.syncedAt);
+        return true;
+      }
+      return false;
+    },
+    []
+  );
+
+  const handleFillOpenOutletsTargets = useCallback(
+    async (outletsToFill: typeof OUTLETS): Promise<{ filledCount: number }> => {
+      const results = await Promise.all(
+        outletsToFill.map((outlet) => {
+          const rec = recordsByOutlet[outlet.id] || createEmptyRecord(outlet.id, dateKey);
+          return autoFillOpenOutletIfEmpty(rec, true);
+        })
+      );
+      return { filledCount: results.filter(Boolean).length };
+    },
+    [recordsByOutlet, dateKey, autoFillOpenOutletIfEmpty]
+  );
 
   const flushPendingSave = useCallback(async () => {
     if (saveTimerRef.current) {
@@ -199,11 +225,12 @@ export default function App() {
         setRecordsByOutlet(data);
         setSyncMode(mode);
         setSyncError(null);
-        // On Mondays (since Sunday is closed), automatically populate targets for any outlet with 0 targets
-        if (isMondayDateKey(dateKey)) {
-          for (const outlet of OUTLETS) {
-            const rec = data[outlet.id] || createEmptyRecord(outlet.id, dateKey);
-            void autoFillMondayOutletIfEmpty(rec);
+        // Auto-populate targets for open outlets when yesterday was closed / public holiday (or Monday)
+        for (const outlet of OUTLETS) {
+          if (isOutletClosedDay(outlet.id, dateKey)) continue;
+          const rec = data[outlet.id] || createEmptyRecord(outlet.id, dateKey);
+          if (calcRecordTotals(rec).totalTarget === 0 && rec.eodStatus !== 'declared') {
+            void autoFillOpenOutletIfEmpty(rec);
           }
         }
       },
@@ -212,7 +239,7 @@ export default function App() {
       }
     );
     return () => unsub();
-  }, [dateKey, syncVersion, session, activeTab, autoFillMondayOutletIfEmpty]);
+  }, [dateKey, syncVersion, session, activeTab, autoFillOpenOutletIfEmpty]);
 
   // 1b. Yesterday's 9-outlet data — one-time fast fetch (no idle realtime socket)
   useEffect(() => {
@@ -247,9 +274,9 @@ export default function App() {
         }
         setActiveOutletRecord(rec);
         setSyncMode(mode);
-        // On Mondays (since Sunday is closed), auto-populate this store's targets from Saturday if 0
-        if (isMondayDateKey(dateKey)) {
-          void autoFillMondayOutletIfEmpty(rec);
+        // Auto-populate targets if open today and yesterday was closed / public holiday
+        if (!isOutletClosedDay(rec.outletId, dateKey) && calcRecordTotals(rec).totalTarget === 0) {
+          void autoFillOpenOutletIfEmpty(rec);
         }
       },
       (err) => {
@@ -257,7 +284,7 @@ export default function App() {
       }
     );
     return () => unsub();
-  }, [dateKey, selectedOutletId, syncVersion, session, activeTab, autoFillMondayOutletIfEmpty]);
+  }, [dateKey, selectedOutletId, syncVersion, session, activeTab, autoFillOpenOutletIfEmpty]);
 
   // 2b. Yesterday's single-outlet data — one-time fast fetch (no idle realtime socket)
   useEffect(() => {
@@ -531,6 +558,7 @@ export default function App() {
               recordsByOutlet={recordsByOutlet}
               yesterdayRecordsByOutlet={yesterdayRecordsByOutlet}
               onJumpToOutlet={handleJumpToOutlet}
+              onFillMissingTargets={handleFillOpenOutletsTargets}
             />
           ) : (
             <OutletTrackerTab

@@ -8,6 +8,7 @@ import {
   Users,
   Percent,
   Store,
+  Copy,
 } from 'lucide-react';
 import {
   aggregateRegionalRecords,
@@ -19,10 +20,11 @@ import {
   getZoneMeta,
   type RegionalZone,
   type AuthSession,
+  type OutletConfig,
   type OutletDayRecord,
   type MainKpiKey,
 } from '../types/kpi';
-import { formatDisplayDate } from '../lib/dateUtils';
+import { formatDisplayDate, isOutletClosedDay } from '../lib/dateUtils';
 import { generateRegionalWhatsAppReport } from '../lib/exporters';
 import { ExportToolbar } from './ExportToolbar';
 import { RegionalPerformanceAnalytics } from './RegionalPerformanceAnalytics';
@@ -37,6 +39,7 @@ interface RegionalDashboardTabProps {
   recordsByOutlet: Record<string, OutletDayRecord>;
   yesterdayRecordsByOutlet: Record<string, OutletDayRecord>;
   onJumpToOutlet: (outletId: string) => void;
+  onFillMissingTargets?: (outletsToFill: OutletConfig[]) => Promise<{ filledCount: number }>;
 }
 
 export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
@@ -47,11 +50,38 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
   recordsByOutlet,
   yesterdayRecordsByOutlet,
   onJumpToOutlet,
+  onFillMissingTargets,
 }) => {
   const [activeZone, setActiveZone] = useState<RegionalZone>('all');
+  const [fillingTargets, setFillingTargets] = useState(false);
+  const [fillNotice, setFillNotice] = useState<string | null>(null);
 
   const zoneOutlets = getOutletsByZone(activeZone);
   const zoneMeta = getZoneMeta(activeZone);
+
+  const openMissingTargetOutlets = zoneOutlets.filter((o) => {
+    if (isOutletClosedDay(o.id, dateKey)) return false;
+    const rec = recordsByOutlet[o.id];
+    if (rec?.eodStatus === 'declared') return false;
+    return !rec || calcRecordTotals(rec).totalTarget === 0;
+  });
+
+  const handleClickFillTargets = async () => {
+    if (!onFillMissingTargets || openMissingTargetOutlets.length === 0) return;
+    setFillingTargets(true);
+    setFillNotice(null);
+    try {
+      const { filledCount } = await onFillMissingTargets(openMissingTargetOutlets);
+      setFillNotice(
+        filledCount > 0
+          ? `Copied previous open day targets to ${filledCount} open ${filledCount === 1 ? 'outlet' : 'outlets'}!`
+          : 'No previous targets found in the past 7 days.'
+      );
+      setTimeout(() => setFillNotice(null), 4000);
+    } finally {
+      setFillingTargets(false);
+    }
+  };
 
   const zoneRecordsByOutlet: Record<string, OutletDayRecord> = {};
   for (const o of zoneOutlets) {
@@ -180,40 +210,63 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
           </div>
         </div>
 
-        {/* 3-Way Regional Zone Filter Pills */}
-        <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-100">
-          <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">
-            Region View:
-          </span>
-          {(
-            [
-              { id: 'all', label: 'All URSELPJ (9 Outlets)' },
-              { id: 'selangor', label: 'SELANGOR (7 Outlets)' },
-              { id: 'petaling-jaya', label: 'PETALING JAYA (2 Outlets)' },
-            ] as const
-          ).map((z) => {
-            const active = activeZone === z.id;
-            return (
-              <button
-                key={z.id}
-                type="button"
-                id={`btn-zone-${z.id}`}
-                onClick={() => setActiveZone(z.id)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
-                  active
-                    ? z.id === 'selangor'
-                      ? 'bg-[#0052CC] text-white border-[#0052CC] shadow-xs'
-                      : z.id === 'petaling-jaya'
-                        ? 'bg-[#FF6B00] text-white border-[#FF6B00] shadow-xs'
-                        : 'bg-[#0B1F3A] text-white border-[#0B1F3A] shadow-xs'
-                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
-                }`}
-              >
-                {z.label}
-              </button>
-            );
-          })}
+        {/* 3-Way Regional Zone Filter Pills + One-Click Fill Missing Targets */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">
+              Region View:
+            </span>
+            {(
+              [
+                { id: 'all', label: 'All URSELPJ (9 Outlets)' },
+                { id: 'selangor', label: 'SELANGOR (7 Outlets)' },
+                { id: 'petaling-jaya', label: 'PETALING JAYA (2 Outlets)' },
+              ] as const
+            ).map((z) => {
+              const active = activeZone === z.id;
+              return (
+                <button
+                  key={z.id}
+                  type="button"
+                  id={`btn-zone-${z.id}`}
+                  onClick={() => setActiveZone(z.id)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
+                    active
+                      ? z.id === 'selangor'
+                        ? 'bg-[#0052CC] text-white border-[#0052CC] shadow-xs'
+                        : z.id === 'petaling-jaya'
+                          ? 'bg-[#FF6B00] text-white border-[#FF6B00] shadow-xs'
+                          : 'bg-[#0B1F3A] text-white border-[#0B1F3A] shadow-xs'
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
+                  }`}
+                >
+                  {z.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {onFillMissingTargets && openMissingTargetOutlets.length > 0 && (
+            <button
+              type="button"
+              id="btn-fill-open-targets"
+              disabled={fillingTargets}
+              onClick={handleClickFillTargets}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-50 hover:bg-blue-100 text-[#0052CC] border border-blue-200 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              {fillingTargets
+                ? 'Filling Targets...'
+                : `Fill Open Outlets' Targets (${openMissingTargetOutlets.length})`}
+            </button>
+          )}
         </div>
+
+        {fillNotice && (
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-3 py-2 text-xs font-bold">
+            {fillNotice}
+          </div>
+        )}
       </div>
 
       {/* Top Regional KPI Summary Cards (with Yesterday vs Today deltas) */}
