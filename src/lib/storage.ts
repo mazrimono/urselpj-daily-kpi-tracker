@@ -708,14 +708,14 @@ export async function fetchDateRecordsOnce(
 }
 
 /**
- * Walks back day-by-day (up to 7 days) to find the most recent open business day
+ * Walks back day-by-day (up to 14 days) to find the most recent open business day
  * with non-zero KPI targets (automatically skipping closed Sundays, closed Saturdays
- * for KKB/Banting/Kuala Selangor, and holidays).
+ * for KKB/Banting/Kuala Selangor, and public holidays).
  */
 export async function findLastOpenDayTargets(
   outletId: string,
   dateKey: string,
-  maxLookbackDays = 7
+  maxLookbackDays = 14
 ): Promise<{ sourceDateKey: string; targets: Record<MainKpiKey, number>; totalTarget: number } | null> {
   let cursor = dateKey;
   for (let i = 0; i < maxLookbackDays; i++) {
