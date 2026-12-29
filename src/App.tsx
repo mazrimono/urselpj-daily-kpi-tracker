@@ -10,6 +10,7 @@ import {
   Store,
   KeyRound,
   Loader2,
+  Sparkles,
 } from 'lucide-react';
 import {
   OUTLETS,
@@ -55,6 +56,9 @@ const FirebaseConfigModal = lazy(() =>
 const PinReferenceModal = lazy(() =>
   import('./components/PinReferenceModal').then((m) => ({ default: m.PinReferenceModal }))
 );
+const AiAssistantDrawer = lazy(() =>
+  import('./components/AiAssistantDrawer').then((m) => ({ default: m.AiAssistantDrawer }))
+);
 
 const SESSION_KEY = 'urselpj_auth_session_v1';
 
@@ -98,6 +102,7 @@ export default function App() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [fbModalOpen, setFbModalOpen] = useState(false);
   const [pinRefModalOpen, setPinRefModalOpen] = useState(false);
+  const [aiAssistantOpen, setAiAssistantOpen] = useState(false);
 
   // Debounce refs for smooth rapid +1/-1 tapping without spamming Firestore
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -408,6 +413,18 @@ export default function App() {
 
           {/* Right Utility Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* AI KPI Assistant Button (visible to both Outlet & State Head / Regional Admin) */}
+            <button
+              type="button"
+              id="btn-ai-assistant"
+              onClick={() => setAiAssistantOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] font-extrabold bg-gradient-to-r from-[#FF6B00] to-amber-500 hover:from-[#e65f00] hover:to-amber-600 text-white shadow-sm transition-all cursor-pointer"
+              title="Open URSELPJ AI KPI Assistant (Daily, MTD & Month-to-Month)"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI Assistant</span>
+            </button>
+
             {/* Outlet PINs & SOP Reference Button (Regional Admin only) */}
             {session.role === 'regional_admin' && (
               <button
@@ -607,6 +624,35 @@ export default function App() {
           <PinReferenceModal
             isOpen={pinRefModalOpen}
             onClose={() => setPinRefModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {/* Floating AI Assistant Launcher */}
+      {!aiAssistantOpen && (
+        <button
+          type="button"
+          id="fab-ai-assistant"
+          onClick={() => setAiAssistantOpen(true)}
+          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 px-4 py-3 rounded-full bg-gradient-to-r from-[#0B1F3A] via-[#0052CC] to-[#FF6B00] hover:brightness-110 text-white text-xs font-extrabold shadow-xl border border-white/20 transition-all cursor-pointer"
+          title="Ask URSELPJ AI Assistant"
+        >
+          <Sparkles className="w-4 h-4" />
+          <span className="hidden sm:inline">Ask AI</span>
+        </button>
+      )}
+
+      {/* URSELPJ Gemini AI KPI Assistant Drawer */}
+      {aiAssistantOpen && (
+        <Suspense fallback={null}>
+          <AiAssistantDrawer
+            isOpen={aiAssistantOpen}
+            onClose={() => setAiAssistantOpen(false)}
+            session={session}
+            dateKey={dateKey}
+            selectedOutletId={selectedOutletId}
+            recordsByOutlet={recordsByOutlet}
+            yesterdayRecordsByOutlet={yesterdayRecordsByOutlet}
           />
         </Suspense>
       )}

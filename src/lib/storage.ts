@@ -888,3 +888,55 @@ export function subscribeMonthRecords(
     window.removeEventListener('storage', storageHandler);
   };
 }
+
+/**
+ * One-time fetch for an entire month's records (Day 1 to Day 28/29/30/31) without opening
+ * an idle realtime listener. Used by the AI KPI Assistant for MTD and Month-to-Month analysis.
+ * Optionally filters to a single outletId for Outlet PIN sessions.
+ */
+export async function fetchMonthRecordsOnce(
+  monthKey: string,
+  daysInMonth: number,
+  outletId?: string
+): Promise<Record<string, Record<string, OutletDayRecord>>> {
+  const startKey = `${monthKey}-01`;
+  const endKey = `${monthKey}-${String(daysInMonth).padStart(2, '0')}`;
+  const result: Record<string, Record<string, OutletDayRecord>> = {};
+  const db = getFirestoreInstance();
+
+  if (db) {
+    try {
+      const q = query(
+        collection(db, COLLECTION_NAME),
+        where('dateKey', '>=', startKey),
+        where('dateKey', '<=', endKey)
+      );
+      const snapshot = await getDocs(q);
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as Partial<OutletDayRecord>;
+        const dKey = data.dateKey || docSnap.id.slice(0, 10);
+        const oId = data.outletId || docSnap.id.slice(11);
+        if (!dKey || !oId) return;
+        if (outletId && oId !== outletId) return;
+        if (!result[dKey]) result[dKey] = {};
+        result[dKey][oId] = normalizeRecord(data, oId, dKey);
+      });
+    } catch (err) {
+      console.error('fetchMonthRecordsOnce error:', err);
+    }
+    return result;
+  }
+
+  ensureDemoSeedData();
+  const store = readLocalStore();
+  Object.values(store).forEach((raw) => {
+    if (!raw?.dateKey || !raw?.outletId) return;
+    if (outletId && raw.outletId !== outletId) return;
+    if (raw.dateKey >= startKey && raw.dateKey <= endKey) {
+      if (!result[raw.dateKey]) result[raw.dateKey] = {};
+      result[raw.dateKey][raw.outletId] = normalizeRecord(raw, raw.outletId, raw.dateKey);
+    }
+  });
+  return result;
+}
+
