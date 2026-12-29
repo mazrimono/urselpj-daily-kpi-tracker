@@ -173,8 +173,10 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     parts: [{ text: msg.content.trim() }],
   }));
 
-  const preferredModel = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
-  const fallbackModels = ['gemini-2.5-flash', 'gemini-2.0-flash'].filter((m) => m !== preferredModel);
+  const preferredModel = (process.env.GEMINI_MODEL || 'gemini-3.8-flash').trim();
+  const fallbackModels = ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.0-flash', 'gemini-2.5-flash'].filter(
+    (m) => m !== preferredModel
+  );
   const modelsToTry = [preferredModel, ...fallbackModels];
 
   let lastError = 'Failed to reach Gemini API.';
@@ -192,13 +194,55 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       }
       lastError = result.errorMessage || lastError;
       lastStatus = result.status || 500;
-      // Only try fallback model on 404 / model-not-found or transient 503
+      // Try next fallback model on 404 (not found / retired) or transient 503
       if (result.status !== 404 && result.status !== 503) {
         break;
       }
     } catch (err) {
       lastError = err instanceof Error ? err.message : 'Network error calling Gemini API.';
       lastStatus = 502;
+    }
+  }
+
+  // Final safety net: if hardcoded model names were retired (404), query available Gemini Flash models dynamically
+  if (lastStatus === 404) {
+    try {
+      const listRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+      );
+      if (listRes.ok) {
+        const listData = (await listRes.json()) as {
+          models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+        };
+        const discovered = (listData.models || [])
+          .filter(
+            (m) =>
+              m.name &&
+              m.supportedGenerationMethods?.includes('generateContent') &&
+              /gemini.*flash/i.test(m.name) &&
+              !/embedding|tts|image|audio|lite/i.test(m.name)
+          )
+          .map((m) => (m.name as string).replace(/^models\//, ''))
+          .filter((name) => !modelsToTry.includes(name));
+
+        // Prefer highest version first
+        discovered.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+
+        for (const model of discovered.slice(0, 3)) {
+          const result = await callGeminiModel(apiKey, model, systemText, contents);
+          if (result.ok && result.text) {
+            res.status(200).json({
+              reply: result.text,
+              model,
+            });
+            return;
+          }
+          lastError = result.errorMessage || lastError;
+          lastStatus = result.status || 500;
+        }
+      }
+    } catch {
+      // Keep original error
     }
   }
 
