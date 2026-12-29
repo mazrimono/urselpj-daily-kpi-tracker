@@ -384,21 +384,21 @@ export default function App() {
     <div className="min-h-screen bg-[#F4F7FB] flex flex-col">
       {/* Sticky Top Corporate Navigation Bar */}
       <header className="sticky top-0 z-30 bg-[#0B1F3A] text-white shadow-md border-b border-white/10">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-15 flex items-center justify-between gap-2">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 sm:h-20 flex items-center justify-between gap-2">
           {/* Brand Title */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="h-10 px-1.5 rounded-xl bg-white flex items-center justify-center shadow-sm shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <div className="h-11 sm:h-12 px-1.5 rounded-xl bg-white flex items-center justify-center shadow-sm shrink-0">
               <img
                 src="/urselpj-logo.png"
                 alt="URSELPJ"
-                className="h-8 w-auto object-contain select-none"
+                className="h-9 sm:h-10 w-auto object-contain select-none"
               />
             </div>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-extrabold tracking-tight leading-tight truncate">
-                URSELPJ Daily KPI
+              <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight leading-tight truncate">
+                URSELPJ Daily Tracker
               </h1>
-              <p className="text-[11px] text-blue-200 font-medium truncate">
+              <p className="text-xs sm:text-sm text-blue-200 font-medium truncate">
                 {session.role === 'regional_admin'
                   ? 'Regional Admin • All 9 Outlets'
                   : activeOutlet.name}
