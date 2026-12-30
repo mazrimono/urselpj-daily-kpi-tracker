@@ -23,6 +23,9 @@ import {
 import {
   getTodayDateKey,
   getYesterdayDateKey,
+  getMonthKeyFromDate,
+  getDaysInMonth,
+  isLastDayOfMonth,
   isMondayDateKey,
   isOutletClosedDay,
   formatDisplayDate,
@@ -34,6 +37,8 @@ import {
   subscribeOutletRecord,
   fetchDateRecordsOnce,
   fetchOutletRecordOnce,
+  fetchMonthRecordsOnce,
+  fetchOutletMonthRecordsOnce,
   findLastOpenDayTargets,
   clearAllClosedDayTargets,
   saveOutletRecord,
@@ -94,6 +99,12 @@ export default function App() {
   >({});
   const [activeOutletRecord, setActiveOutletRecord] = useState<OutletDayRecord | null>(null);
   const [yesterdayOutletRecord, setYesterdayOutletRecord] = useState<OutletDayRecord | null>(null);
+  const [monthRecordsByDate, setMonthRecordsByDate] = useState<
+    Record<string, Record<string, OutletDayRecord>>
+  >({});
+  const [outletMonthRecordsByDate, setOutletMonthRecordsByDate] = useState<
+    Record<string, OutletDayRecord>
+  >({});
 
   const [syncMode, setSyncMode] = useState<'firebase' | 'local'>('local');
   const [syncVersion, setSyncVersion] = useState(0);
@@ -260,6 +271,26 @@ export default function App() {
     };
   }, [yesterdayDateKey, syncVersion, session, activeTab]);
 
+  // 1c. Month-end full-month 9-outlet data (for Regional Executive Summary conclusion on last day of month)
+  useEffect(() => {
+    if (!session || session.role !== 'regional_admin' || activeTab !== 'regional') {
+      return;
+    }
+    if (!isLastDayOfMonth(dateKey)) {
+      setMonthRecordsByDate({});
+      return;
+    }
+    let cancelled = false;
+    const monthKey = getMonthKeyFromDate(dateKey);
+    const days = getDaysInMonth(monthKey);
+    void fetchMonthRecordsOnce(monthKey, days).then((data) => {
+      if (!cancelled) setMonthRecordsByDate(data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [dateKey, syncVersion, session, activeTab]);
+
   // 2. Single-outlet live listener — ONLY active when viewing the Outlet Live Tracker tab
   useEffect(() => {
     if (!session || activeTab !== 'tracker') {
@@ -306,6 +337,26 @@ export default function App() {
       cancelled = true;
     };
   }, [yesterdayDateKey, selectedOutletId, syncVersion, session, activeTab]);
+
+  // 2c. Month-end full-month single-outlet data (for Outlet Executive Summary conclusion on last day of month)
+  useEffect(() => {
+    if (!session || activeTab !== 'tracker') {
+      return;
+    }
+    if (!isLastDayOfMonth(dateKey)) {
+      setOutletMonthRecordsByDate({});
+      return;
+    }
+    let cancelled = false;
+    const monthKey = getMonthKeyFromDate(dateKey);
+    const days = getDaysInMonth(monthKey);
+    void fetchOutletMonthRecordsOnce(selectedOutletId, monthKey, days).then((data) => {
+      if (!cancelled) setOutletMonthRecordsByDate(data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [dateKey, selectedOutletId, syncVersion, session, activeTab]);
 
   const handleAuthenticated = (nextSession: AuthSession) => {
     setSession(nextSession);
@@ -574,6 +625,7 @@ export default function App() {
               onChangeDate={setDateKey}
               recordsByOutlet={recordsByOutlet}
               yesterdayRecordsByOutlet={yesterdayRecordsByOutlet}
+              monthRecordsByDate={monthRecordsByDate}
               onJumpToOutlet={handleJumpToOutlet}
               onFillMissingTargets={handleFillOpenOutletsTargets}
             />
@@ -587,6 +639,7 @@ export default function App() {
               onChangeDate={setDateKey}
               record={currentRecord}
               yesterdayRecord={currentYesterdayRecord}
+              monthRecordsByDate={outletMonthRecordsByDate}
               allRecordsByOutlet={
                 session.role === 'regional_admin'
                   ? recordsByOutlet

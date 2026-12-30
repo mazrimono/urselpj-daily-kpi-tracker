@@ -15,6 +15,7 @@ interface ExportToolbarProps {
   dateKey: string;
   allRecordsByOutlet: Record<string, OutletDayRecord>;
   compact?: boolean;
+  monthEndNote?: string;
 }
 
 export const ExportToolbar: React.FC<ExportToolbarProps> = ({
@@ -24,6 +25,7 @@ export const ExportToolbar: React.FC<ExportToolbarProps> = ({
   dateKey,
   allRecordsByOutlet,
   compact = false,
+  monthEndNote,
 }) => {
   const [copied, setCopied] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -66,6 +68,11 @@ export const ExportToolbar: React.FC<ExportToolbarProps> = ({
             <p className="text-[11px] text-slate-500">
               Official PNG report card, WhatsApp summary, and 9-outlet CSV
             </p>
+            {monthEndNote && (
+              <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                ★ {monthEndNote}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

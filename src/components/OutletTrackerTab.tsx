@@ -32,9 +32,12 @@ import {
 } from '../types/kpi';
 import {
   formatDisplayDate,
+  formatMonthLabel,
   formatShortWeekday,
   formatTimeNow,
   formatTimestampReadable,
+  getMonthKeyFromDate,
+  isLastDayOfMonth,
   isOutletClosedDay,
 } from '../lib/dateUtils';
 import { findLastOpenDayTargets, type SaveRecordResult } from '../lib/storage';
@@ -52,6 +55,7 @@ interface OutletTrackerTabProps {
   onChangeDate: (dateKey: string) => void;
   record: OutletDayRecord;
   yesterdayRecord: OutletDayRecord;
+  monthRecordsByDate?: Record<string, OutletDayRecord>;
   allRecordsByOutlet: Record<string, OutletDayRecord>;
   syncMode: 'firebase' | 'local';
   isSaving: boolean;
@@ -70,6 +74,7 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
   onChangeDate,
   record,
   yesterdayRecord,
+  monthRecordsByDate,
   allRecordsByOutlet,
   syncMode,
   isSaving,
@@ -907,10 +912,16 @@ export const OutletTrackerTab: React.FC<OutletTrackerTabProps> = ({
           outlet.name,
           record,
           yesterdayDateKey,
-          yesterdayRecord
+          yesterdayRecord,
+          monthRecordsByDate
         )}
         dateKey={dateKey}
         allRecordsByOutlet={allRecordsByOutlet}
+        monthEndNote={
+          isLastDayOfMonth(dateKey)
+            ? `Full-Month ${formatMonthLabel(getMonthKeyFromDate(dateKey))} Executive Summary (Achieved, Gap, Moving Forward)`
+            : undefined
+        }
       />
 
       {/* Yesterday vs Today Outlet Performance Comparison & Highest/Lowest KPI Elements */}

@@ -891,8 +891,8 @@ export function subscribeMonthRecords(
 
 /**
  * One-time fetch for an entire month's records (Day 1 to Day 28/29/30/31) without opening
- * an idle realtime listener. Used by the AI KPI Assistant for MTD and Month-to-Month analysis.
- * Optionally filters to a single outletId for Outlet PIN sessions.
+ * an idle realtime listener. Used by the AI KPI Assistant for MTD and Month-to-Month analysis
+ * and by Month-End Executive Summaries. Optionally filters to a single outletId for Outlet PIN sessions.
  */
 export async function fetchMonthRecordsOnce(
   monthKey: string,
@@ -940,3 +940,21 @@ export async function fetchMonthRecordsOnce(
   return result;
 }
 
+/**
+ * One-time fast fetch of an entire month's records for a single outlet.
+ * Returns recordsByDate[dateKey].
+ */
+export async function fetchOutletMonthRecordsOnce(
+  outletId: string,
+  monthKey: string,
+  daysInMonth: number
+): Promise<Record<string, OutletDayRecord>> {
+  const allByDate = await fetchMonthRecordsOnce(monthKey, daysInMonth, outletId);
+  const result: Record<string, OutletDayRecord> = {};
+  for (const [dKey, outletMap] of Object.entries(allByDate)) {
+    if (outletMap[outletId]) {
+      result[dKey] = outletMap[outletId];
+    }
+  }
+  return result;
+}

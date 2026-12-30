@@ -2,6 +2,7 @@ import {
   OUTLETS,
   KPI_DEFINITIONS,
   MAIN_KPI_KEYS,
+  createEmptyRecord,
   calcAchievement,
   calcRecordTotals,
   aggregateRegionalRecords,
@@ -9,7 +10,17 @@ import {
   getSimContractBadgeStyle,
   type OutletDayRecord,
 } from '../types/kpi';
-import { formatDisplayDate, formatShortWeekday, formatTimestampReadable } from './dateUtils';
+import {
+  formatDisplayDate,
+  formatMonthLabel,
+  formatShortWeekday,
+  formatTimestampReadable,
+  getDaysInMonth,
+  getMonthDateKeys,
+  getMonthKeyFromDate,
+  getNextMonthLabel,
+  isLastDayOfMonth,
+} from './dateUtils';
 
 export interface ReportCardOptions {
   titleLabel: string; // e.g., "Outlet Name: Unifi Store KAJANG" or "URSELPJ Regional Master (9 Outlets)"
@@ -369,6 +380,10 @@ function buildKpiAchievementLists(record: OutletDayRecord) {
     .filter((s) => s.target > 0 && s.pct >= 100)
     .sort((a, b) => b.pct - a.pct);
 
+  const near = kpiStats
+    .filter((s) => s.target > 0 && s.pct >= 80 && s.pct < 100)
+    .sort((a, b) => b.pct - a.pct);
+
   const missed = kpiStats
     .filter((s) => s.target > 0 && s.pct < 80)
     .sort((a, b) => a.pct - b.pct || b.gap - a.gap);
@@ -377,14 +392,383 @@ function buildKpiAchievementLists(record: OutletDayRecord) {
     .filter((s) => s.gap > 0)
     .sort((a, b) => b.gap - a.gap);
 
-  return { achieved, missed, biggestGaps };
+  return { achieved, near, missed, biggestGaps };
+}
+
+function aggregateOutletMonthRecords(
+  dateKey: string,
+  liveRecord: OutletDayRecord,
+  monthRecordsByDate?: Record<string, OutletDayRecord>
+): { mtdRecord: OutletDayRecord; activeDays: number; totalDays: number } {
+  const monthKey = getMonthKeyFromDate(dateKey);
+  const allKeys = getMonthDateKeys(monthKey);
+  const mtdRecord = createEmptyRecord(liveRecord.outletId, monthKey);
+  let activeDays = 0;
+
+  for (const dKey of allKeys) {
+    const dayRec = dKey === dateKey ? liveRecord : monthRecordsByDate?.[dKey];
+    if (!dayRec) continue;
+    const t = calcRecordTotals(dayRec);
+    if (!t.hasData) continue;
+    activeDays++;
+    for (const k of MAIN_KPI_KEYS) {
+      mtdRecord.kpis[k].target += Number(dayRec.kpis[k]?.target || 0);
+      mtdRecord.kpis[k].actual += Number(dayRec.kpis[k]?.actual || 0);
+    }
+    mtdRecord.breakdown.uni5g3969 += Number(dayRec.breakdown?.uni5g3969 || 0);
+    mtdRecord.breakdown.simContract30 += Number(dayRec.breakdown?.simContract30 || 0);
+    mtdRecord.totalWalkIn += Number(dayRec.totalWalkIn || 0);
+  }
+
+  return { mtdRecord, activeDays, totalDays: allKeys.length };
+}
+
+function aggregateRegionalMonthRecords(
+  dateKey: string,
+  liveRecordsByOutlet: Record<string, OutletDayRecord>,
+  outletsSubset = OUTLETS,
+  monthRecordsByDate?: Record<string, Record<string, OutletDayRecord>>
+) {
+  const monthKey = getMonthKeyFromDate(dateKey);
+  const allKeys = getMonthDateKeys(monthKey);
+  const mtdAgg = createEmptyRecord('regional-mtd', monthKey);
+  let activeDays = 0;
+
+  const perOutlet: Record<string, { rec: OutletDayRecord; activeDays: number }> = {};
+  for (const o of outletsSubset) {
+    perOutlet[o.id] = { rec: createEmptyRecord(o.id, monthKey), activeDays: 0 };
+  }
+
+  for (const dKey of allKeys) {
+    const dayMap = dKey === dateKey ? liveRecordsByOutlet : monthRecordsByDate?.[dKey] || {};
+    let dayHasData = false;
+    for (const o of outletsSubset) {
+      const rec = dayMap[o.id];
+      if (!rec) continue;
+      const t = calcRecordTotals(rec);
+      if (!t.hasData) continue;
+      dayHasData = true;
+      perOutlet[o.id].activeDays++;
+      for (const k of MAIN_KPI_KEYS) {
+        const tgt = Number(rec.kpis[k]?.target || 0);
+        const act = Number(rec.kpis[k]?.actual || 0);
+        perOutlet[o.id].rec.kpis[k].target += tgt;
+        perOutlet[o.id].rec.kpis[k].actual += act;
+        mtdAgg.kpis[k].target += tgt;
+        mtdAgg.kpis[k].actual += act;
+      }
+      const u5 = Number(rec.breakdown?.uni5g3969 || 0);
+      const sc = Number(rec.breakdown?.simContract30 || 0);
+      const wi = Number(rec.totalWalkIn || 0);
+      perOutlet[o.id].rec.breakdown.uni5g3969 += u5;
+      perOutlet[o.id].rec.breakdown.simContract30 += sc;
+      perOutlet[o.id].rec.totalWalkIn += wi;
+      mtdAgg.breakdown.uni5g3969 += u5;
+      mtdAgg.breakdown.simContract30 += sc;
+      mtdAgg.totalWalkIn += wi;
+    }
+    if (dayHasData) activeDays++;
+  }
+
+  const outletMonthlyStats = outletsSubset.map((outlet) => {
+    const item = perOutlet[outlet.id];
+    const t = calcRecordTotals(item.rec);
+    const gap = Math.max(0, t.totalTarget - t.totalActual);
+    const surplus = Math.max(0, t.totalActual - t.totalTarget);
+    return {
+      outlet,
+      actual: t.totalActual,
+      target: t.totalTarget,
+      ach: t.totalAchievement,
+      gap,
+      surplus,
+      walkIn: item.rec.totalWalkIn,
+      conv: t.salesConversion,
+      activeDays: item.activeDays,
+      hasData: t.hasData,
+    };
+  });
+
+  return { mtdAgg, activeDays, totalDays: allKeys.length, outletMonthlyStats };
+}
+
+function buildOutletMonthEndExecutiveLines(
+  dateKey: string,
+  liveRecord: OutletDayRecord,
+  monthRecordsByDate?: Record<string, OutletDayRecord>
+): string[] {
+  const monthKey = getMonthKeyFromDate(dateKey);
+  const monthLabel = formatMonthLabel(monthKey);
+  const nextMonthLabel = getNextMonthLabel(monthKey);
+  const daysInMonth = getDaysInMonth(monthKey);
+  const rangeLabel = `01/${monthKey.slice(5, 7)} – ${String(daysInMonth).padStart(2, '0')}/${monthKey.slice(5, 7)}/${monthKey.slice(0, 4)}`;
+
+  const { mtdRecord, activeDays, totalDays } = aggregateOutletMonthRecords(
+    dateKey,
+    liveRecord,
+    monthRecordsByDate
+  );
+  const mtdTotals = calcRecordTotals(mtdRecord);
+  const mtdEmoji = getAchievementBadgeStyle(mtdTotals.totalAchievement).emoji;
+  const { achieved, near, missed, biggestGaps } = buildKpiAchievementLists(mtdRecord);
+  const monthlyGap = Math.max(0, mtdTotals.totalTarget - mtdTotals.totalActual);
+  const monthlySurplus = Math.max(0, mtdTotals.totalActual - mtdTotals.totalTarget);
+
+  const lines: string[] = [
+    ``,
+    `━━━ *🧠 EXECUTIVE SUMMARY — ${monthLabel.toUpperCase()} CONCLUSION* ━━━`,
+    `📅 *Full Month (${rangeLabel} | ${activeDays}/${totalDays} Active Days):*`,
+    `• ${mtdEmoji} *Total Sales:* ${mtdTotals.totalActual} / ${mtdTotals.totalTarget} (*${mtdTotals.totalAchievement}%*) ${
+      monthlyGap > 0 ? `| Gap: -${monthlyGap} units` : `| Surplus: +${monthlySurplus} units`
+    }`,
+    `• 🚶 *Total Walk-In:* ${mtdRecord.totalWalkIn} | 🎯 *Avg Conversion:* ${mtdTotals.salesConversion}%`,
+  ];
+
+  if (mtdRecord.breakdown.uni5g3969 > 0) {
+    lines.push(
+      `• 📱 *SIM Contract Attach:* ${mtdRecord.breakdown.simContract30}/${mtdRecord.breakdown.uni5g3969} (${mtdTotals.simContractPct}% — ${
+        mtdTotals.simContractPct >= 30 ? 'Above 30% benchmark ✅' : 'Below 30% benchmark ⚠️'
+      })`
+    );
+  }
+
+  // 1. Achieved
+  lines.push(``, `✅ *Achieved (≥100% ${monthLabel} Target):*`);
+  if (achieved.length > 0) {
+    const achievedStr = achieved
+      .map((k) => `${k.label} (${k.pct}%, ${k.actual}/${k.target})`)
+      .join(', ');
+    lines.push(`• KPIs (${achieved.length}/11): ${achievedStr}`);
+  } else {
+    lines.push(`• No KPI elements reached 100% monthly target in ${monthLabel}.`);
+  }
+
+  // 2. Gap
+  lines.push(``, `⚠️ *Gaps / Below Target (${monthLabel}):*`);
+  if (monthlyGap > 0) {
+    lines.push(`• Overall Monthly Shortfall: -${monthlyGap} units (${mtdTotals.totalAchievement}% vs 100% target).`);
+  } else {
+    lines.push(`• Overall Monthly Target Achieved (+${monthlySurplus} units above target).`);
+  }
+  if (near.length > 0) {
+    const nearStr = near
+      .map((k) => `${k.label} (${k.pct}%, -${k.gap})`)
+      .join(', ');
+    lines.push(`• Near Target (80–99%): ${nearStr}`);
+  }
+  if (missed.length > 0) {
+    const missStr = missed
+      .map((k) => `${k.label} (${k.pct}%, -${k.gap})`)
+      .join(', ');
+    lines.push(`• Below 80% (${missed.length}): ${missStr}`);
+  } else {
+    lines.push(`• Zero KPIs below 80% for ${monthLabel} — strong full-month consistency!`);
+  }
+
+  // 3. Moving Forward
+  lines.push(``, `🚀 *Moving Forward (${nextMonthLabel}):*`);
+  if (monthlyGap > 0) {
+    const focusKpis = biggestGaps
+      .slice(0, 3)
+      .map((k) => `${k.label} (-${k.gap})`)
+      .join(', ');
+    lines.push(
+      `• Close the ${monthlyGap}-unit ${monthLabel} gap in ${nextMonthLabel} by prioritizing ${focusKpis || 'lagging KPIs'} from Week 1.`
+    );
+  } else {
+    lines.push(
+      `• ${monthLabel} target achieved (${mtdTotals.totalAchievement}%) — carry momentum into ${nextMonthLabel} and defend top-performing KPIs.`
+    );
+  }
+  if (mtdTotals.salesConversion < 45 && mtdRecord.totalWalkIn > 0) {
+    lines.push(
+      `• Lift monthly conversion from ${mtdTotals.salesConversion}% toward ≥50% via structured walk-in needs discovery & bundle pitching.`
+    );
+  }
+  if (mtdTotals.simContractPct < 30 && mtdRecord.breakdown.uni5g3969 > 0) {
+    lines.push(
+      `• Push SIM Contract attach from ${mtdTotals.simContractPct}% to ≥30% on every UNI5G 39 & 69 activation in ${nextMonthLabel}.`
+    );
+  }
+  lines.push(
+    `• Lock in Day-1 targets and track weekly pacing in ${nextMonthLabel} to stay ahead of run-rate.`
+  );
+
+  return lines;
+}
+
+function buildRegionalMonthEndExecutiveLines(
+  dateKey: string,
+  liveRecordsByOutlet: Record<string, OutletDayRecord>,
+  outletsSubset = OUTLETS,
+  monthRecordsByDate?: Record<string, Record<string, OutletDayRecord>>
+): string[] {
+  const monthKey = getMonthKeyFromDate(dateKey);
+  const monthLabel = formatMonthLabel(monthKey);
+  const nextMonthLabel = getNextMonthLabel(monthKey);
+  const daysInMonth = getDaysInMonth(monthKey);
+  const rangeLabel = `01/${monthKey.slice(5, 7)} – ${String(daysInMonth).padStart(2, '0')}/${monthKey.slice(5, 7)}/${monthKey.slice(0, 4)}`;
+
+  const { mtdAgg, activeDays, totalDays, outletMonthlyStats } = aggregateRegionalMonthRecords(
+    dateKey,
+    liveRecordsByOutlet,
+    outletsSubset,
+    monthRecordsByDate
+  );
+  const mtdTotals = calcRecordTotals(mtdAgg);
+  const mtdEmoji = getAchievementBadgeStyle(mtdTotals.totalAchievement).emoji;
+  const { achieved: achievedKpis, near: nearKpis, missed: missedKpis, biggestGaps } =
+    buildKpiAchievementLists(mtdAgg);
+  const regionalGap = Math.max(0, mtdTotals.totalTarget - mtdTotals.totalActual);
+  const regionalSurplus = Math.max(0, mtdTotals.totalActual - mtdTotals.totalTarget);
+
+  const achievedOutlets = outletMonthlyStats
+    .filter((s) => s.target > 0 && s.ach >= 100)
+    .sort((a, b) => b.ach - a.ach);
+  const nearOutlets = outletMonthlyStats
+    .filter((s) => s.target > 0 && s.ach >= 80 && s.ach < 100)
+    .sort((a, b) => b.ach - a.ach);
+  const missedOutlets = outletMonthlyStats
+    .filter((s) => s.target > 0 && s.ach < 80)
+    .sort((a, b) => a.ach - b.ach);
+
+  const lines: string[] = [
+    ``,
+    `━━━ *🧠 EXECUTIVE SUMMARY — ${monthLabel.toUpperCase()} CONCLUSION* ━━━`,
+    `📅 *Full Month (${rangeLabel} | ${activeDays}/${totalDays} Active Days):*`,
+    `• ${mtdEmoji} *Total Sales:* ${mtdTotals.totalActual} / ${mtdTotals.totalTarget} (*${mtdTotals.totalAchievement}%*) ${
+      regionalGap > 0 ? `| Gap: -${regionalGap} units` : `| Surplus: +${regionalSurplus} units`
+    }`,
+    `• 🚶 *Total Walk-In:* ${mtdAgg.totalWalkIn} | 🎯 *Avg Conversion:* ${mtdTotals.salesConversion}%`,
+  ];
+
+  if (mtdAgg.breakdown.uni5g3969 > 0) {
+    lines.push(
+      `• 📱 *SIM Contract Attach:* ${mtdAgg.breakdown.simContract30}/${mtdAgg.breakdown.uni5g3969} (${mtdTotals.simContractPct}% — ${
+        mtdTotals.simContractPct >= 30 ? 'Above 30% benchmark ✅' : 'Below 30% benchmark ⚠️'
+      })`
+    );
+  }
+
+  // 1. Achieved
+  lines.push(``, `✅ *Achieved (≥100% ${monthLabel} Target):*`);
+  if (achievedOutlets.length > 0) {
+    lines.push(
+      `• Outlets (${achievedOutlets.length}/${outletsSubset.length}): ${achievedOutlets
+        .map((s) => `${s.outlet.shortName} (${s.ach}%, ${s.actual}/${s.target})`)
+        .join(', ')}`
+    );
+  } else {
+    lines.push(`• Outlets (0/${outletsSubset.length}): No outlet reached 100% monthly target in ${monthLabel}.`);
+  }
+  if (achievedKpis.length > 0) {
+    lines.push(
+      `• KPIs (${achievedKpis.length}/11): ${achievedKpis
+        .map((k) => `${k.label} (${k.pct}%)`)
+        .join(', ')}`
+    );
+  } else {
+    lines.push(`• KPIs (0/11): No KPI element reached 100% monthly target.`);
+  }
+
+  // 2. Gap
+  lines.push(``, `⚠️ *Gaps / Below Target (${monthLabel}):*`);
+  if (regionalGap > 0) {
+    lines.push(
+      `• Regional Monthly Shortfall: -${regionalGap} units (${mtdTotals.totalAchievement}% vs 100% target).`
+    );
+  } else {
+    lines.push(
+      `• Regional Monthly Target Achieved (+${regionalSurplus} units above target).`
+    );
+  }
+  if (nearOutlets.length > 0) {
+    lines.push(
+      `• Near Target Outlets (80–99%): ${nearOutlets
+        .map((s) => `${s.outlet.shortName} (${s.ach}%, -${s.gap})`)
+        .join(', ')}`
+    );
+  }
+  if (missedOutlets.length > 0) {
+    lines.push(
+      `• Below 80% Outlets (${missedOutlets.length}/${outletsSubset.length}): ${missedOutlets
+        .map((s) => `${s.outlet.shortName} (${s.ach}%, -${s.gap})`)
+        .join(', ')}`
+    );
+  } else {
+    lines.push(`• Zero outlets below 80% monthly target.`);
+  }
+  if (missedKpis.length > 0) {
+    lines.push(
+      `• Lagging KPIs (<80%): ${missedKpis
+        .slice(0, 5)
+        .map((k) => `${k.label} (${k.pct}%, -${k.gap})`)
+        .join(', ')}`
+    );
+  } else if (nearKpis.length > 0) {
+    lines.push(
+      `• Near-Target KPIs (80–99%): ${nearKpis
+        .slice(0, 4)
+        .map((k) => `${k.label} (${k.pct}%, -${k.gap})`)
+        .join(', ')}`
+    );
+  }
+
+  // 3. Moving Forward
+  const lowConvOutlets = outletMonthlyStats
+    .filter((s) => s.walkIn > 0 && s.conv < 45)
+    .sort((a, b) => a.conv - b.conv);
+  const topConvOutlet = [...outletMonthlyStats]
+    .filter((s) => s.walkIn > 0)
+    .sort((a, b) => b.conv - a.conv)[0];
+
+  lines.push(``, `🚀 *Moving Forward (${nextMonthLabel} Action Plan):*`);
+  if ((missedOutlets.length > 0 || nearOutlets.length > 0) && regionalGap > 0) {
+    const focusList = (missedOutlets.length > 0 ? missedOutlets : nearOutlets)
+      .slice(0, 3)
+      .map((s) => `${s.outlet.shortName} (${s.ach}%, -${s.gap})`)
+      .join(', ');
+    lines.push(
+      `• Launch Week-1 coaching & recovery plan for ${focusList} to close the ${regionalGap}-unit monthly shortfall in ${nextMonthLabel}.`
+    );
+  } else if (regionalGap === 0) {
+    lines.push(
+      `• ${monthLabel} regional target achieved (${mtdTotals.totalAchievement}%) — sustain run-rate and raise conversion benchmarks in ${nextMonthLabel}.`
+    );
+  }
+  if (biggestGaps.length > 0) {
+    const topLagging = biggestGaps
+      .slice(0, 3)
+      .map((k) => `${k.label} (-${k.gap})`)
+      .join(', ');
+    lines.push(
+      `• Prioritize high-gap KPIs (${topLagging}) through walk-in cross-sell, device bundling & SME outreach.`
+    );
+  }
+  if (lowConvOutlets.length > 0 && topConvOutlet) {
+    const lowConvNames = lowConvOutlets
+      .slice(0, 3)
+      .map((s) => `${s.outlet.shortName} (${s.conv}%)`)
+      .join(', ');
+    lines.push(
+      `• Replicate ${topConvOutlet.outlet.shortName} (${topConvOutlet.conv}% conv) closing playbook at lower-conversion stores: ${lowConvNames}.`
+    );
+  }
+  if (mtdTotals.simContractPct < 30 && mtdAgg.breakdown.uni5g3969 > 0) {
+    lines.push(
+      `• Enforce ≥30% SIM Contract attach (currently ${mtdTotals.simContractPct}%) across all outlets entering ${nextMonthLabel}.`
+    );
+  }
+
+  return lines;
 }
 
 export function generateOutletWhatsAppReport(
   outletName: string,
   record: OutletDayRecord,
   yesterdayDateKey?: string,
-  yesterdayRecord?: OutletDayRecord
+  yesterdayRecord?: OutletDayRecord,
+  monthRecordsByDate?: Record<string, OutletDayRecord>
 ): string {
   const totals = calcRecordTotals(record);
   const displayDate = formatDisplayDate(record.dateKey);
@@ -400,83 +784,89 @@ export function generateOutletWhatsAppReport(
     return `${emoji} ${label}: ${actual}/${target} (${pct}%)`;
   };
 
-  const { achieved, missed, biggestGaps } = buildKpiAchievementLists(record);
-  const yestTotals = yesterdayRecord ? calcRecordTotals(yesterdayRecord) : null;
-  const yestShort = yesterdayDateKey ? formatDisplayDate(yesterdayDateKey).slice(0, 5) : 'Yest';
+  let insightLines: string[];
 
-  const insightLines: string[] = [``, `━━━ *🧠 EXECUTIVE SUMMARY & INSIGHTS* ━━━`];
-
-  // 1. Yesterday vs Today
-  if (yesterdayRecord && yestTotals && yestTotals.hasData) {
-    const salesDiff = totals.totalActual - yestTotals.totalActual;
-    const achDiff = totals.totalAchievement - yestTotals.totalAchievement;
-    const wiDiff = record.totalWalkIn - yesterdayRecord.totalWalkIn;
-    const convDiff = totals.salesConversion - yestTotals.salesConversion;
-    insightLines.push(
-      `📊 *Vs Yesterday (${yestShort}):*`,
-      `• Sales: ${formatSignedDelta(salesDiff)} (${yestTotals.totalActual} → ${totals.totalActual} | Ach: ${yestTotals.totalAchievement}% → ${totals.totalAchievement}%, ${formatSignedDelta(achDiff, '%')})`,
-      `• Walk-In: ${formatSignedDelta(wiDiff)} (${yesterdayRecord.totalWalkIn} → ${record.totalWalkIn}) | Conv: ${formatSignedDelta(convDiff, '%')} (${yestTotals.salesConversion}% → ${totals.salesConversion}%)`
-    );
+  if (isLastDayOfMonth(record.dateKey)) {
+    insightLines = buildOutletMonthEndExecutiveLines(record.dateKey, record, monthRecordsByDate);
   } else {
-    insightLines.push(
-      `📊 *Vs Yesterday (${yestShort}):*`,
-      `• No comparison data recorded on ${yestShort}.`
-    );
-  }
+    const { achieved, missed, biggestGaps } = buildKpiAchievementLists(record);
+    const yestTotals = yesterdayRecord ? calcRecordTotals(yesterdayRecord) : null;
+    const yestShort = yesterdayDateKey ? formatDisplayDate(yesterdayDateKey).slice(0, 5) : 'Yest';
 
-  // 2. What's Achieved
-  insightLines.push(``, `✅ *Achieved (≥100% Target):*`);
-  if (achieved.length > 0) {
-    const topStr = achieved
-      .slice(0, 5)
-      .map((k) => `${k.label} (${k.pct}%)`)
-      .join(', ');
-    insightLines.push(`• KPIs (${achieved.length}/11): ${topStr}`);
-  } else {
-    insightLines.push(`• No KPI elements reached 100% target yet.`);
-  }
-  if (record.breakdown.uni5g3969 > 0) {
-    insightLines.push(
-      `• SIM Contract Attach: ${totals.simContractPct}% (${totals.simContractPct >= 30 ? 'Above 30% benchmark ✅' : 'Below 30% benchmark ⚠️'})`
-    );
-  }
+    insightLines = [``, `━━━ *🧠 EXECUTIVE SUMMARY & INSIGHTS* ━━━`];
 
-  // 3. What Didn't Achieve / Gaps
-  insightLines.push(``, `⚠️ *Gaps / Below Target (<80%):*`);
-  if (missed.length > 0) {
-    const missStr = missed
-      .slice(0, 5)
-      .map((k) => `${k.label} (${k.pct}%, -${k.gap})`)
-      .join(', ');
-    insightLines.push(`• Lagging KPIs (${missed.length}): ${missStr}`);
-  } else {
-    insightLines.push(`• Zero KPIs below 80% — strong across-the-board execution!`);
-  }
+    // 1. Yesterday vs Today
+    if (yesterdayRecord && yestTotals && yestTotals.hasData) {
+      const salesDiff = totals.totalActual - yestTotals.totalActual;
+      const achDiff = totals.totalAchievement - yestTotals.totalAchievement;
+      const wiDiff = record.totalWalkIn - yesterdayRecord.totalWalkIn;
+      const convDiff = totals.salesConversion - yestTotals.salesConversion;
+      insightLines.push(
+        `📊 *Vs Yesterday (${yestShort}):*`,
+        `• Sales: ${formatSignedDelta(salesDiff)} (${yestTotals.totalActual} → ${totals.totalActual} | Ach: ${yestTotals.totalAchievement}% → ${totals.totalAchievement}%, ${formatSignedDelta(achDiff, '%')})`,
+        `• Walk-In: ${formatSignedDelta(wiDiff)} (${yesterdayRecord.totalWalkIn} → ${record.totalWalkIn}) | Conv: ${formatSignedDelta(convDiff, '%')} (${yestTotals.salesConversion}% → ${totals.salesConversion}%)`
+      );
+    } else {
+      insightLines.push(
+        `📊 *Vs Yesterday (${yestShort}):*`,
+        `• No comparison data recorded on ${yestShort}.`
+      );
+    }
 
-  // 4. Moving Forward
-  const totalGap = Math.max(0, totals.totalTarget - totals.totalActual);
-  insightLines.push(``, `🚀 *Moving Forward:*`);
-  if (totalGap > 0) {
-    const focusKpis = biggestGaps
-      .slice(0, 2)
-      .map((k) => `${k.label} (-${k.gap})`)
-      .join(' & ');
-    insightLines.push(
-      `• Close the ${totalGap}-unit gap to 100% by prioritizing ${focusKpis || 'lagging KPIs'} tomorrow.`
-    );
-  } else {
-    insightLines.push(
-      `• Daily target achieved (${totals.totalAchievement}%) — sustain momentum and protect SIM Contract attach rate.`
-    );
-  }
-  if (totals.salesConversion < 45 && record.totalWalkIn > 0) {
-    insightLines.push(
-      `• Lift conversion from ${totals.salesConversion}% toward ≥50% via structured walk-in needs discovery & bundle pitching.`
-    );
-  } else if (totals.simContractPct < 30 && record.breakdown.uni5g3969 > 0) {
-    insightLines.push(
-      `• Drive SIM Contract attach from ${totals.simContractPct}% to ≥30% on every UNI5G 39 & 69 activation.`
-    );
+    // 2. What's Achieved
+    insightLines.push(``, `✅ *Achieved (≥100% Target):*`);
+    if (achieved.length > 0) {
+      const topStr = achieved
+        .slice(0, 5)
+        .map((k) => `${k.label} (${k.pct}%)`)
+        .join(', ');
+      insightLines.push(`• KPIs (${achieved.length}/11): ${topStr}`);
+    } else {
+      insightLines.push(`• No KPI elements reached 100% target yet.`);
+    }
+    if (record.breakdown.uni5g3969 > 0) {
+      insightLines.push(
+        `• SIM Contract Attach: ${totals.simContractPct}% (${totals.simContractPct >= 30 ? 'Above 30% benchmark ✅' : 'Below 30% benchmark ⚠️'})`
+      );
+    }
+
+    // 3. What Didn't Achieve / Gaps
+    insightLines.push(``, `⚠️ *Gaps / Below Target (<80%):*`);
+    if (missed.length > 0) {
+      const missStr = missed
+        .slice(0, 5)
+        .map((k) => `${k.label} (${k.pct}%, -${k.gap})`)
+        .join(', ');
+      insightLines.push(`• Lagging KPIs (${missed.length}): ${missStr}`);
+    } else {
+      insightLines.push(`• Zero KPIs below 80% — strong across-the-board execution!`);
+    }
+
+    // 4. Moving Forward
+    const totalGap = Math.max(0, totals.totalTarget - totals.totalActual);
+    insightLines.push(``, `🚀 *Moving Forward:*`);
+    if (totalGap > 0) {
+      const focusKpis = biggestGaps
+        .slice(0, 2)
+        .map((k) => `${k.label} (-${k.gap})`)
+        .join(' & ');
+      insightLines.push(
+        `• Close the ${totalGap}-unit gap to 100% by prioritizing ${focusKpis || 'lagging KPIs'} tomorrow.`
+      );
+    } else {
+      insightLines.push(
+        `• Daily target achieved (${totals.totalAchievement}%) — sustain momentum and protect SIM Contract attach rate.`
+      );
+    }
+    if (totals.salesConversion < 45 && record.totalWalkIn > 0) {
+      insightLines.push(
+        `• Lift conversion from ${totals.salesConversion}% toward ≥50% via structured walk-in needs discovery & bundle pitching.`
+      );
+    } else if (totals.simContractPct < 30 && record.breakdown.uni5g3969 > 0) {
+      insightLines.push(
+        `• Drive SIM Contract attach from ${totals.simContractPct}% to ≥30% on every UNI5G 39 & 69 activation.`
+      );
+    }
   }
 
   return [
@@ -519,7 +909,8 @@ export function generateRegionalWhatsAppReport(
   outletsSubset = OUTLETS,
   titleOverride?: string,
   yesterdayDateKey?: string,
-  yesterdayRecordsByOutlet?: Record<string, OutletDayRecord>
+  yesterdayRecordsByOutlet?: Record<string, OutletDayRecord>,
+  monthRecordsByDate?: Record<string, Record<string, OutletDayRecord>>
 ): string {
   const agg = aggregateRegionalRecords(dateKey, recordsByOutlet, outletsSubset);
   const aggTotals = calcRecordTotals(agg);
@@ -554,150 +945,161 @@ export function generateRegionalWhatsAppReport(
 
   const totalEmoji = getAchievementBadgeStyle(aggTotals.totalAchievement).emoji;
 
-  // Build Executive Keypoint Insights
-  const insightLines: string[] = [``, `━━━ *🧠 EXECUTIVE SUMMARY & INSIGHTS* ━━━`];
+  // Build Executive Keypoint Insights (Full-Month Conclusion on Month-End, Daily otherwise)
+  let insightLines: string[];
 
-  // 1. Yesterday vs Today Comparison
-  const yestShort = yesterdayDateKey ? formatDisplayDate(yesterdayDateKey).slice(0, 5) : 'Yest';
-  const yestAgg =
-    yesterdayDateKey && yesterdayRecordsByOutlet
-      ? aggregateRegionalRecords(yesterdayDateKey, yesterdayRecordsByOutlet, outletsSubset)
-      : null;
-  const yestTotals = yestAgg ? calcRecordTotals(yestAgg) : null;
-
-  if (yestAgg && yestTotals && yestTotals.hasData) {
-    const salesDiff = aggTotals.totalActual - yestTotals.totalActual;
-    const achDiff = aggTotals.totalAchievement - yestTotals.totalAchievement;
-    const wiDiff = agg.totalWalkIn - yestAgg.totalWalkIn;
-    const convDiff = aggTotals.salesConversion - yestTotals.salesConversion;
-
-    const byDiffDesc = [...outletStats].sort((a, b) => b.salesDiff - a.salesDiff);
-    const topImprover = byDiffDesc[0];
-    const biggestDip = byDiffDesc[byDiffDesc.length - 1];
-
-    insightLines.push(
-      `📊 *Vs Yesterday (${yestShort}):*`,
-      `• Sales: ${formatSignedDelta(salesDiff)} (${yestTotals.totalActual} → ${aggTotals.totalActual} | Ach: ${yestTotals.totalAchievement}% → ${aggTotals.totalAchievement}%, ${formatSignedDelta(achDiff, '%')})`,
-      `• Walk-In: ${formatSignedDelta(wiDiff)} (${yestAgg.totalWalkIn} → ${agg.totalWalkIn}) | Conv: ${formatSignedDelta(convDiff, '%')} (${yestTotals.salesConversion}% → ${aggTotals.salesConversion}%)`
+  if (isLastDayOfMonth(dateKey)) {
+    insightLines = buildRegionalMonthEndExecutiveLines(
+      dateKey,
+      recordsByOutlet,
+      outletsSubset,
+      monthRecordsByDate
     );
-    if (topImprover && biggestDip && outletsSubset.length > 1) {
+  } else {
+    insightLines = [``, `━━━ *🧠 EXECUTIVE SUMMARY & INSIGHTS* ━━━`];
+
+    // 1. Yesterday vs Today Comparison
+    const yestShort = yesterdayDateKey ? formatDisplayDate(yesterdayDateKey).slice(0, 5) : 'Yest';
+    const yestAgg =
+      yesterdayDateKey && yesterdayRecordsByOutlet
+        ? aggregateRegionalRecords(yesterdayDateKey, yesterdayRecordsByOutlet, outletsSubset)
+        : null;
+    const yestTotals = yestAgg ? calcRecordTotals(yestAgg) : null;
+
+    if (yestAgg && yestTotals && yestTotals.hasData) {
+      const salesDiff = aggTotals.totalActual - yestTotals.totalActual;
+      const achDiff = aggTotals.totalAchievement - yestTotals.totalAchievement;
+      const wiDiff = agg.totalWalkIn - yestAgg.totalWalkIn;
+      const convDiff = aggTotals.salesConversion - yestTotals.salesConversion;
+
+      const byDiffDesc = [...outletStats].sort((a, b) => b.salesDiff - a.salesDiff);
+      const topImprover = byDiffDesc[0];
+      const biggestDip = byDiffDesc[byDiffDesc.length - 1];
+
       insightLines.push(
-        `• Momentum: Top Gain ${topImprover.outlet.shortName} (${formatSignedDelta(topImprover.salesDiff)}) | Biggest Dip ${biggestDip.outlet.shortName} (${formatSignedDelta(biggestDip.salesDiff)})`
+        `📊 *Vs Yesterday (${yestShort}):*`,
+        `• Sales: ${formatSignedDelta(salesDiff)} (${yestTotals.totalActual} → ${aggTotals.totalActual} | Ach: ${yestTotals.totalAchievement}% → ${aggTotals.totalAchievement}%, ${formatSignedDelta(achDiff, '%')})`,
+        `• Walk-In: ${formatSignedDelta(wiDiff)} (${yestAgg.totalWalkIn} → ${agg.totalWalkIn}) | Conv: ${formatSignedDelta(convDiff, '%')} (${yestTotals.salesConversion}% → ${aggTotals.salesConversion}%)`
+      );
+      if (topImprover && biggestDip && outletsSubset.length > 1) {
+        insightLines.push(
+          `• Momentum: Top Gain ${topImprover.outlet.shortName} (${formatSignedDelta(topImprover.salesDiff)}) | Biggest Dip ${biggestDip.outlet.shortName} (${formatSignedDelta(biggestDip.salesDiff)})`
+        );
+      }
+    } else {
+      insightLines.push(
+        `📊 *Vs Yesterday (${yestShort}):*`,
+        `• No comparison data recorded on ${yestShort}.`
       );
     }
-  } else {
-    insightLines.push(
-      `📊 *Vs Yesterday (${yestShort}):*`,
-      `• No comparison data recorded on ${yestShort}.`
-    );
-  }
 
-  // 2. What's Achieved (Outlets & KPIs)
-  const achievedOutlets = outletStats
-    .filter((s) => s.target > 0 && s.ach >= 100)
-    .sort((a, b) => b.ach - a.ach);
-  const nearOutlets = outletStats
-    .filter((s) => s.target > 0 && s.ach >= 80 && s.ach < 100)
-    .sort((a, b) => b.ach - a.ach);
-  const missedOutlets = outletStats
-    .filter((s) => s.target > 0 && s.ach < 80)
-    .sort((a, b) => a.ach - b.ach);
+    // 2. What's Achieved (Outlets & KPIs)
+    const achievedOutlets = outletStats
+      .filter((s) => s.target > 0 && s.ach >= 100)
+      .sort((a, b) => b.ach - a.ach);
+    const nearOutlets = outletStats
+      .filter((s) => s.target > 0 && s.ach >= 80 && s.ach < 100)
+      .sort((a, b) => b.ach - a.ach);
+    const missedOutlets = outletStats
+      .filter((s) => s.target > 0 && s.ach < 80)
+      .sort((a, b) => a.ach - b.ach);
 
-  const { achieved: achievedKpis, missed: missedKpis, biggestGaps } = buildKpiAchievementLists(agg);
+    const { achieved: achievedKpis, missed: missedKpis, biggestGaps } = buildKpiAchievementLists(agg);
 
-  insightLines.push(``, `✅ *Achieved (≥100% Target):*`);
-  if (achievedOutlets.length > 0) {
-    insightLines.push(
-      `• Outlets (${achievedOutlets.length}/${outletsSubset.length}): ${achievedOutlets
+    insightLines.push(``, `✅ *Achieved (≥100% Target):*`);
+    if (achievedOutlets.length > 0) {
+      insightLines.push(
+        `• Outlets (${achievedOutlets.length}/${outletsSubset.length}): ${achievedOutlets
+          .map((s) => `${s.outlet.shortName} (${s.ach}%)`)
+          .join(', ')}`
+      );
+    } else {
+      insightLines.push(`• Outlets (0/${outletsSubset.length}): No outlet reached 100% target yet.`);
+    }
+    if (achievedKpis.length > 0) {
+      insightLines.push(
+        `• Top KPIs (${achievedKpis.length}/11): ${achievedKpis
+          .slice(0, 4)
+          .map((k) => `${k.label} (${k.pct}%)`)
+          .join(', ')}`
+      );
+    }
+    if (agg.breakdown.uni5g3969 > 0) {
+      insightLines.push(
+        `• SIM Contract Attach: ${aggTotals.simContractPct}% (${aggTotals.simContractPct >= 30 ? 'Above 30% benchmark ✅' : 'Below 30% benchmark ⚠️'})`
+      );
+    }
+
+    // 3. What Didn't Achieve / Gaps
+    insightLines.push(``, `⚠️ *Gaps / Below Target:*`);
+    if (nearOutlets.length > 0) {
+      insightLines.push(
+        `• Near Target (80–99%): ${nearOutlets
+          .map((s) => `${s.outlet.shortName} (${s.ach}%)`)
+          .join(', ')}`
+      );
+    }
+    if (missedOutlets.length > 0) {
+      insightLines.push(
+        `• Below 80% (${missedOutlets.length}/${outletsSubset.length}): ${missedOutlets
+          .map((s) => `${s.outlet.shortName} (${s.ach}%)`)
+          .join(', ')}`
+      );
+    } else {
+      insightLines.push(`• Zero outlets below 80% target.`);
+    }
+    if (missedKpis.length > 0) {
+      insightLines.push(
+        `• Lagging KPIs: ${missedKpis
+          .slice(0, 4)
+          .map((k) => `${k.label} (${k.pct}%, -${k.gap})`)
+          .join(', ')}`
+      );
+    }
+
+    // 4. Moving Forward (Action Plan)
+    const regionalGap = Math.max(0, aggTotals.totalTarget - aggTotals.totalActual);
+    const lowConvOutlets = outletStats
+      .filter((s) => s.walkIn > 0 && s.conv < 45)
+      .sort((a, b) => a.conv - b.conv);
+    const topConvOutlet = [...outletStats]
+      .filter((s) => s.walkIn > 0)
+      .sort((a, b) => b.conv - a.conv)[0];
+
+    insightLines.push(``, `🚀 *Moving Forward (Action Plan):*`);
+    if (missedOutlets.length > 0 && regionalGap > 0) {
+      const focusStores = missedOutlets
+        .slice(0, 3)
         .map((s) => `${s.outlet.shortName} (${s.ach}%)`)
-        .join(', ')}`
-    );
-  } else {
-    insightLines.push(`• Outlets (0/${outletsSubset.length}): No outlet reached 100% target yet.`);
-  }
-  if (achievedKpis.length > 0) {
-    insightLines.push(
-      `• Top KPIs (${achievedKpis.length}/11): ${achievedKpis
-        .slice(0, 4)
-        .map((k) => `${k.label} (${k.pct}%)`)
-        .join(', ')}`
-    );
-  }
-  if (agg.breakdown.uni5g3969 > 0) {
-    insightLines.push(
-      `• SIM Contract Attach: ${aggTotals.simContractPct}% (${aggTotals.simContractPct >= 30 ? 'Above 30% benchmark ✅' : 'Below 30% benchmark ⚠️'})`
-    );
-  }
+        .join(', ');
+      insightLines.push(
+        `• Priority coaching for ${focusStores} to recover the ${regionalGap}-unit daily shortfall.`
+      );
+    } else if (regionalGap === 0) {
+      insightLines.push(
+        `• Regional target achieved (${aggTotals.totalAchievement}%) — lock in momentum for tomorrow's run-rate.`
+      );
+    }
 
-  // 3. What Didn't Achieve / Gaps
-  insightLines.push(``, `⚠️ *Gaps / Below Target:*`);
-  if (nearOutlets.length > 0) {
-    insightLines.push(
-      `• Near Target (80–99%): ${nearOutlets
-        .map((s) => `${s.outlet.shortName} (${s.ach}%)`)
-        .join(', ')}`
-    );
-  }
-  if (missedOutlets.length > 0) {
-    insightLines.push(
-      `• Below 80% (${missedOutlets.length}/${outletsSubset.length}): ${missedOutlets
-        .map((s) => `${s.outlet.shortName} (${s.ach}%)`)
-        .join(', ')}`
-    );
-  } else {
-    insightLines.push(`• Zero outlets below 80% target.`);
-  }
-  if (missedKpis.length > 0) {
-    insightLines.push(
-      `• Lagging KPIs: ${missedKpis
-        .slice(0, 4)
-        .map((k) => `${k.label} (${k.pct}%, -${k.gap})`)
-        .join(', ')}`
-    );
-  }
+    if (biggestGaps.length > 0) {
+      const topLagging = biggestGaps
+        .slice(0, 2)
+        .map((k) => `${k.label} (-${k.gap})`)
+        .join(' & ');
+      insightLines.push(
+        `• Push high-gap KPIs (${topLagging}) via walk-in cross-sell & SME outreach.`
+      );
+    }
 
-  // 4. Moving Forward (Action Plan)
-  const regionalGap = Math.max(0, aggTotals.totalTarget - aggTotals.totalActual);
-  const lowConvOutlets = outletStats
-    .filter((s) => s.walkIn > 0 && s.conv < 45)
-    .sort((a, b) => a.conv - b.conv);
-  const topConvOutlet = [...outletStats]
-    .filter((s) => s.walkIn > 0)
-    .sort((a, b) => b.conv - a.conv)[0];
-
-  insightLines.push(``, `🚀 *Moving Forward (Action Plan):*`);
-  if (missedOutlets.length > 0 && regionalGap > 0) {
-    const focusStores = missedOutlets
-      .slice(0, 3)
-      .map((s) => `${s.outlet.shortName} (${s.ach}%)`)
-      .join(', ');
-    insightLines.push(
-      `• Priority coaching for ${focusStores} to recover the ${regionalGap}-unit daily shortfall.`
-    );
-  } else if (regionalGap === 0) {
-    insightLines.push(
-      `• Regional target achieved (${aggTotals.totalAchievement}%) — lock in momentum for tomorrow's run-rate.`
-    );
-  }
-
-  if (biggestGaps.length > 0) {
-    const topLagging = biggestGaps
-      .slice(0, 2)
-      .map((k) => `${k.label} (-${k.gap})`)
-      .join(' & ');
-    insightLines.push(
-      `• Push high-gap KPIs (${topLagging}) via walk-in cross-sell & SME outreach.`
-    );
-  }
-
-  if (lowConvOutlets.length > 0 && topConvOutlet) {
-    const lowConvNames = lowConvOutlets
-      .slice(0, 3)
-      .map((s) => `${s.outlet.shortName} (${s.conv}%)`)
-      .join(', ');
-    insightLines.push(
-      `• Replicate ${topConvOutlet.outlet.shortName} (${topConvOutlet.conv}% conv) closing pitch at lower-conversion stores: ${lowConvNames}.`
-    );
+    if (lowConvOutlets.length > 0 && topConvOutlet) {
+      const lowConvNames = lowConvOutlets
+        .slice(0, 3)
+        .map((s) => `${s.outlet.shortName} (${s.conv}%)`)
+        .join(', ');
+      insightLines.push(
+        `• Replicate ${topConvOutlet.outlet.shortName} (${topConvOutlet.conv}% conv) closing pitch at lower-conversion stores: ${lowConvNames}.`
+      );
+    }
   }
 
   return [
@@ -871,13 +1273,121 @@ export function generateMtdWhatsAppReport(params: {
   ];
 
   if (outletBreakdown && outletBreakdown.length > 0) {
-    lines.push(``, `━━━ *9-OUTLET MTD RANKING* ━━━`);
+    lines.push(``, `━━━ *${outletBreakdown.length}-OUTLET MTD RANKING* ━━━`);
     outletBreakdown.forEach((o, idx) => {
       const e = getAchievementBadgeStyle(o.totalAchievement).emoji;
       lines.push(
         `${idx + 1}. ${e} ${o.shortName}: ${o.totalActual}/${o.totalTarget} (${o.totalAchievement}%) | Conv: ${o.salesConversion}%`
       );
     });
+  }
+
+  // Executive Summary (Achieved, Gap, Moving Forward)
+  const { achieved, near, missed, biggestGaps } = buildKpiAchievementLists(mtdRecord);
+  const monthlyGap = Math.max(0, totals.totalTarget - totals.totalActual);
+  const monthlySurplus = Math.max(0, totals.totalActual - totals.totalTarget);
+  const nextMonthLabel =
+    mtdRecord.dateKey && mtdRecord.dateKey.length >= 7
+      ? getNextMonthLabel(mtdRecord.dateKey.slice(0, 7))
+      : 'Next Month';
+
+  lines.push(``, `━━━ *🧠 EXECUTIVE SUMMARY — ${monthLabel.toUpperCase()} CONCLUSION* ━━━`);
+
+  // 1. Achieved
+  lines.push(`✅ *Achieved (≥100% ${monthLabel} Target):*`);
+  if (outletBreakdown && outletBreakdown.length > 0) {
+    const achOutlets = outletBreakdown
+      .filter((o) => o.totalTarget > 0 && o.totalAchievement >= 100)
+      .sort((a, b) => b.totalAchievement - a.totalAchievement);
+    if (achOutlets.length > 0) {
+      lines.push(
+        `• Outlets (${achOutlets.length}/${outletBreakdown.length}): ${achOutlets
+          .map((o) => `${o.shortName} (${o.totalAchievement}%, ${o.totalActual}/${o.totalTarget})`)
+          .join(', ')}`
+      );
+    } else {
+      lines.push(`• Outlets (0/${outletBreakdown.length}): No outlet reached 100% target.`);
+    }
+  }
+  if (achieved.length > 0) {
+    lines.push(
+      `• KPIs (${achieved.length}/11): ${achieved
+        .map((k) => `${k.label} (${k.pct}%)`)
+        .join(', ')}`
+    );
+  } else {
+    lines.push(`• KPIs (0/11): No KPI element reached 100% target.`);
+  }
+
+  // 2. Gap
+  lines.push(``, `⚠️ *Gaps / Below Target (${monthLabel}):*`);
+  if (monthlyGap > 0) {
+    lines.push(`• Overall Shortfall: -${monthlyGap} units (${totals.totalAchievement}% vs 100% target).`);
+  } else {
+    lines.push(`• Target Achieved (+${monthlySurplus} units surplus).`);
+  }
+  if (outletBreakdown && outletBreakdown.length > 0) {
+    const nearOutlets = outletBreakdown.filter(
+      (o) => o.totalTarget > 0 && o.totalAchievement >= 80 && o.totalAchievement < 100
+    );
+    const missedOutlets = outletBreakdown
+      .filter((o) => o.totalTarget > 0 && o.totalAchievement < 80)
+      .sort((a, b) => a.totalAchievement - b.totalAchievement);
+    if (nearOutlets.length > 0) {
+      lines.push(
+        `• Near Target Outlets (80–99%): ${nearOutlets
+          .map((o) => `${o.shortName} (${o.totalAchievement}%, -${Math.max(0, o.totalTarget - o.totalActual)})`)
+          .join(', ')}`
+      );
+    }
+    if (missedOutlets.length > 0) {
+      lines.push(
+        `• Below 80% Outlets (${missedOutlets.length}/${outletBreakdown.length}): ${missedOutlets
+          .map((o) => `${o.shortName} (${o.totalAchievement}%, -${Math.max(0, o.totalTarget - o.totalActual)})`)
+          .join(', ')}`
+      );
+    }
+  }
+  if (missed.length > 0) {
+    lines.push(
+      `• Lagging KPIs (<80%): ${missed
+        .slice(0, 5)
+        .map((k) => `${k.label} (${k.pct}%, -${k.gap})`)
+        .join(', ')}`
+    );
+  } else if (near.length > 0) {
+    lines.push(
+      `• Near-Target KPIs (80–99%): ${near
+        .slice(0, 4)
+        .map((k) => `${k.label} (${k.pct}%, -${k.gap})`)
+        .join(', ')}`
+    );
+  }
+
+  // 3. Moving Forward
+  lines.push(``, `🚀 *Moving Forward (${nextMonthLabel}):*`);
+  if (monthlyGap > 0) {
+    const focusKpis = biggestGaps
+      .slice(0, 3)
+      .map((k) => `${k.label} (-${k.gap})`)
+      .join(', ');
+    lines.push(
+      `• Close the ${monthlyGap}-unit ${monthLabel} shortfall in ${nextMonthLabel} by focusing on ${focusKpis || 'lagging KPIs'} from Week 1.`
+    );
+  } else {
+    lines.push(
+      `• ${monthLabel} target achieved (${totals.totalAchievement}%) — carry momentum into ${nextMonthLabel} and defend top KPIs.`
+    );
+  }
+  if (totals.salesConversion < 45 && mtdRecord.totalWalkIn > 0) {
+    lines.push(
+      `• Lift conversion from ${totals.salesConversion}% toward ≥50% via structured walk-in discovery & bundle pitching.`
+    );
+  }
+  if (totals.simContractPct < 30 && mtdRecord.breakdown.uni5g3969 > 0) {
+    lines.push(
+      `• Drive SIM Contract attach from ${totals.simContractPct}% to ≥30% on UNI5G 39 & 69 activations in ${nextMonthLabel}.`
+    );
   }
 
   return lines.join('\n');

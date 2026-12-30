@@ -24,7 +24,13 @@ import {
   type OutletDayRecord,
   type MainKpiKey,
 } from '../types/kpi';
-import { formatDisplayDate, isOutletClosedDay } from '../lib/dateUtils';
+import {
+  formatDisplayDate,
+  formatMonthLabel,
+  getMonthKeyFromDate,
+  isLastDayOfMonth,
+  isOutletClosedDay,
+} from '../lib/dateUtils';
 import { generateRegionalWhatsAppReport } from '../lib/exporters';
 import { ExportToolbar } from './ExportToolbar';
 import { RegionalPerformanceAnalytics } from './RegionalPerformanceAnalytics';
@@ -38,6 +44,7 @@ interface RegionalDashboardTabProps {
   onChangeDate: (dateKey: string) => void;
   recordsByOutlet: Record<string, OutletDayRecord>;
   yesterdayRecordsByOutlet: Record<string, OutletDayRecord>;
+  monthRecordsByDate?: Record<string, Record<string, OutletDayRecord>>;
   onJumpToOutlet: (outletId: string) => void;
   onFillMissingTargets?: (outletsToFill: OutletConfig[]) => Promise<{ filledCount: number }>;
 }
@@ -49,6 +56,7 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
   onChangeDate,
   recordsByOutlet,
   yesterdayRecordsByOutlet,
+  monthRecordsByDate,
   onJumpToOutlet,
   onFillMissingTargets,
 }) => {
@@ -472,10 +480,16 @@ export const RegionalDashboardTab: React.FC<RegionalDashboardTabProps> = ({
           zoneOutlets,
           zoneMeta.reportTitle,
           yesterdayDateKey,
-          yesterdayRecordsByOutlet
+          yesterdayRecordsByOutlet,
+          monthRecordsByDate
         )}
         dateKey={dateKey}
         allRecordsByOutlet={zoneRecordsByOutlet}
+        monthEndNote={
+          isLastDayOfMonth(dateKey)
+            ? `Full-Month ${formatMonthLabel(getMonthKeyFromDate(dateKey))} Executive Summary (Achieved, Gap, Moving Forward)`
+            : undefined
+        }
       />
 
       {/* Interactive Visual Analytics & Charts (Zone-Aware) */}

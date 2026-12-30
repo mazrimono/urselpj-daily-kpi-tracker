@@ -86,6 +86,17 @@ export function formatMonthLabel(monthKey: string): string {
   return dt.toLocaleDateString('en-MY', { month: 'long', year: 'numeric' });
 }
 
+export function isLastDayOfMonth(dateKey: string): boolean {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (!y || !m || !d) return false;
+  const days = getDaysInMonth(`${y}-${String(m).padStart(2, '0')}`);
+  return d === days;
+}
+
+export function getNextMonthLabel(monthKey: string): string {
+  return formatMonthLabel(shiftMonthKey(monthKey, 1));
+}
+
 export function formatShortWeekday(dateKey: string): string {
   const [y, m, d] = dateKey.split('-').map(Number);
   if (!y || !m || !d) return '';
